@@ -34,5 +34,7 @@ docz create impl "Your Implementation Title"
 <!-- markdownlint-disable MD013 -->
 | ID | Title | Status | Date | Author | Link |
 | --- | --- | --- | --- | --- | --- |
+| IMPL-0001 | Phase zero feasibility spikes | Draft | 2026-12-30 | Donald Gifford | [0001-phase-zero-feasibility-spikes.md](0001-phase-zero-feasibility-spikes.md) |
+| IMPL-0002 | Milestones and release gates | Draft | 2026-12-30 | Donald Gifford | [0002-milestones-and-release-gates.md](0002-milestones-and-release-gates.md) |
 <!-- markdownlint-restore -->
 <!-- END DOCZ AUTO-GENERATED -->

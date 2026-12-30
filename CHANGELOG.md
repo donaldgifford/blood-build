@@ -1,5 +1,21 @@
 # Changelog
 
-All notable changes to this project are documented here. The format is based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
-adheres to [Semantic Versioning](https://semver.org/).
+All notable changes to this project are documented here. The format is
+based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [unreleased]
+
+### Other
+
+- Add the Apache-2.0 license
+
+### Documentation
+
+- Import the blood-build design documents into docz
+- Describe the project in README and add CLAUDE.md
+
+### Miscellaneous Tasks
+
+- Fit the template tooling to this repository
+

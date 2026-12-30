@@ -19,23 +19,19 @@ jobs:
     runs-on: ubuntu-latest
     name: Label PR
     steps:
-      - name: Checkout code
+      - name: Label from paths and branch name
         uses: actions/labeler@v6
 
-  security:
-    name: Security Scan
+  lint:
+    name: Lint and docs
     runs-on: ubuntu-latest
-    permissions:
-      security-events: write
-      contents: read
     steps:
       - uses: actions/checkout@v6
 
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@v0.36.0
+      - name: Set up mise
+        uses: jdx/mise-action@v4
         with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          exit-code: "1"
+          experimental: true
+
+      - name: Lint markdown, YAML, workflows and docz documents
+        run: just lint

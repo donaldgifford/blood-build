@@ -1,0 +1,47 @@
+# blood-build
+
+A native, polyglot build engine written in Blood. The repository is at the proposal stage: it holds documents and experiment recipes, and no engine code yet.
+
+## Route
+
+- **What we are building and why:** RFC-0001 in `docs/rfc/`.
+- **Decisions:** `docs/adr/`. All twelve are Proposed.
+- **How each part should work:** `docs/design/`. DESIGN-0006 holds the proposed source layout. DESIGN-0007 is the benchmark protocol.
+- **What to do next, and in what order:** IMPL-0001 (phase zero experiments) and IMPL-0002 (milestones M0 to M6) in `docs/impl/`.
+- **Experiments and research:** `docs/investigation/`. INV-0001 to INV-0007 are the feasibility spikes. INV-0008 is the upstream source review.
+- **Everything, in reading order:** `docs/README.md`.
+- **Write Blood (FFI shapes, owners, fake services):** the `blood-patterns` skill from the `blood-development` plugin.
+- **Blood style, naming, visibility, version differences:** the `blood-reference` skill. It fetches upstream docs into `docs/blood/VERSION/`, which git ignores.
+- **Document tooling:** the `docz` skills and the `docz` CLI.
+
+## Workflow
+
+```sh
+just lint    # markdown, YAML, Actions and docz documents
+just check   # the pre-commit gate; today it is the same as lint
+```
+
+- Create a document with `docz create <type> "<title>"`. Change a status with `docz status set`. Run `docz update` after any edit to a document.
+- Do not run prettier across `docs/`. It breaks the tables of contents and index tables docz generates. docz documents are not wrapped. `just fmt-prettier FILE...` is for other markdown.
+- CI runs `just lint`. It has no Blood toolchain.
+- After commits, regenerate the changelog in its own `chore(changelog): ...` commit with `git-cliff -o CHANGELOG.md`. CI fails a pull request whose `CHANGELOG.md` is stale.
+
+## Blood versions
+
+Blood is pre-alpha and breaks between releases with no compatibility layer.
+
+- The documents pin upstream revision `7be318d35b54b3aa3c11fc0e2386181ccc1b8014`, which names seed v0.0.28. The `blood` on PATH may be a different version. Check with `blood --version` before trusting a pattern or a doc.
+- `just blood-docs [VERSION]` fetches that release's docs, skill and notes into `docs/blood/VERSION/`. The directory is ignored by git and shared between worktrees. The default is the `blood` on PATH. Run it again to refresh a version.
+- Each release ships `UPGRADE.md` and `api-diff.txt`. `just blood-api-diff [VERSION]` prints both. Read them before upgrading and whenever something that worked stops compiling.
+- `just blood-skill VERSION` vendors upstream's `blood` skill into `.claude/skills/blood`. It is committed, so review the diff. It has not been run yet.
+- Look up a symbol with `blood map --sig` and `blood show --docs`, and a topic with `blood guide <topic>`. Do not rely on memory or copy signatures into documents.
+- Pass `--db` with a scratch directory to every `blood` command, so no `.blood/` store lands beside sources.
+
+## Invariants
+
+- **Correctness before speed.** A warm build must match a clean build in paths, bytes and executable bits. Incorrect reuse blocks release regardless of speed.
+- **Evidence before status.** An ADR stays Proposed until its investigation has run. Record the evidence, reviewer and decision date in the ADR before setting it to Accepted.
+- **An investigation that has not run says so.** Do not fill in Findings or an Answer for a spike nobody ran. IMPL-0001 lists what each result record must contain.
+- **Spike numbers moved.** The original plan numbered spikes 00 to 06. They are INV-0001 to INV-0007, so spike NN is INV number NN + 1.
+- **Create source directories when their first consumer arrives.** The layout in DESIGN-0006 is a proposal.
+- **Run experiment commands in a disposable checkout,** never in this repository's working tree.

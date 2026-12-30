@@ -53,4 +53,4 @@ commits and pull requests.
 
 ## License
 
-Apache-2.0. The `LICENSE` file has not been added yet.
+[Apache-2.0](LICENSE).

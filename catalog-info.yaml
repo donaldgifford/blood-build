@@ -5,15 +5,16 @@ kind: Component
 metadata:
   name: blood-build
   title: blood-build
-  description: A blood lang vmm
+  description: A native polyglot build engine written in Blood (proposal stage)
   annotations:
     backstage.io/source-location: url:https://github.com/donaldgifford/blood-build
     backstage.io/techdocs-ref: "dir:."
   tags:
-    - go
+    - blood
+    - build-system
   namespace: default
 spec:
-  lifecycle: production
-  type: service
+  lifecycle: experimental
+  type: tool
   owner: donaldgifford
   system: infrastructure

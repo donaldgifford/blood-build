@@ -1,17 +1,8 @@
 # blood-build — task runner
 #
-# Project automation via just. Use either the Makefile or this justfile —
-# both expose the same target set with equivalent behavior.
+# Project automation via just. Run `mise install` first for the pinned tools.
 
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
-
-project_name      := "blood-build"
-project_owner     := "donaldgifford"
-allowed_licenses  := "Apache-2.0,MIT,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0"
-
-# Version info derived from git; falls back to dev when not in a repo or tag-less.
-commit_hash := `git rev-parse --short HEAD 2>/dev/null || echo unknown`
-version     := `git describe --tags --always --dirty 2>/dev/null || echo dev`
 
 # Default: list recipes
 _default:
@@ -19,45 +10,70 @@ _default:
 
 # ─── Lint & format ─────────────────────────────────────────────────
 
+# Lint everything spanning the repo: markdown, yaml, workflows, docz documents
+[group('lint')]
+lint: lint-md lint-yaml lint-actions lint-docs
+    @echo "✓ Repo-wide lint passed"
+
 # Run markdownlint-cli2
 [group('lint')]
 lint-md:
-    @markdownlint-cli2 ./...
+    @markdownlint-cli2 "**/*.md" "#.claude" "#CHANGELOG.md" "#docs/blood"
 
 # Run markdownlint-cli2 with --fix
 [group('lint')]
 lint-md-fix:
-    @markdownlint-cli2 --fix ./...
+    @markdownlint-cli2 --fix "**/*.md" "#.claude" "#CHANGELOG.md" "#docs/blood"
 
 # Run yamllint
 [group('lint')]
 lint-yaml:
-    @yamllint ./...
-
-# Run yamllint with --fix
-[group('lint')]
-lint-yaml-fix:
-    @yamllint --fix ./...
+    @yamllint .
 
 # Run yamlfmt
 [group('lint')]
 fmt-yaml:
-    @yamlfmt ./...
+    @yamlfmt .
 
 # Lint GitHub Actions workflows
 [group('lint')]
 lint-actions:
     @actionlint
 
-
-# Run prettier
+# Validate docz documents and their indexes
 [group('lint')]
-fmt-prettier:
-    @prettier
+lint-docs:
+    @docz validate --strict
+
+# Format the given files with prettier (docz documents are not wrapped, so no repo-wide run)
+[group('lint')]
+fmt-prettier +files:
+    @prettier --write {{files}}
+
+# ─── Blood ──────────────────────────────────────────────────────────
+
+# Toolchain version on PATH, such as 0.0.26
+blood_version := `blood --version 2>/dev/null | awk '{print $2}' || echo unknown`
+
+# Fetch upstream docs and release notes into docs/blood/VERSION (not committed)
+[group('blood')]
+blood-docs version=blood_version:
+    @tools/blood-docs/sync.sh {{version}}
+
+# Replace the committed .claude/skills/blood with VERSION's upstream skill
+[group('blood')]
+blood-skill version=blood_version:
+    @tools/blood-docs/sync.sh {{version}} --skill
+
+# Show what changed in the Blood API for VERSION
+[group('blood')]
+blood-api-diff version=blood_version:
+    @test -f docs/blood/{{version}}/api-diff.txt || tools/blood-docs/sync.sh {{version}}
+    @cat docs/blood/{{version}}/UPGRADE.md docs/blood/{{version}}/api-diff.txt
 
 # ─── Composite gates ────────────────────────────────────────────────
 
-# Pre-commit gate: lint + test
+# Pre-commit gate
 [group('gate')]
 check: lint
     @echo "✓ Pre-commit checks passed"

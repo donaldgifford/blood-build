@@ -1,7 +1,6 @@
 ---
 # yaml-language-server: $schema=https://www.schemastore.org/pull-request-labeler.json
-# Add 'root' label to any root file changes
-# Quotation marks are required for the leading asterisk
+# Dependency and tool pins
 dependencies:
   - changed-files:
       - any-glob-to-any-file: mise.toml
@@ -13,10 +12,6 @@ documentation:
   - changed-files:
       - any-glob-to-any-file: docs/**
       - any-glob-to-any-file: README.md
-      - any-glob-to-any-file: SECURITY.md
-      - any-glob-to-any-file: MAINTAINERS.md
-      - any-glob-to-any-file: USAGE.md
-      - any-glob-to-any-file: DEVELOPMENT.md
       - any-glob-to-any-file: CONTRIBUTING.md
       - any-glob-to-any-file: .docz.yaml
       - any-glob-to-any-file: catalog-info.yaml
@@ -26,22 +21,22 @@ ci:
       - any-glob-to-any-file: justfile
 repo:
   - changed-files:
-      - any-glob-to-any-file: .codecov.yaml
-      - any-glob-to-any-file: .codecov.yml
       - any-glob-to-any-file: .markdownlint.yaml
       - any-glob-to-any-file: .prettierrc.yaml
       - any-glob-to-any-file: .yamlfmt.yml
       - any-glob-to-any-file: .yamllint.yml
-      - any-glob-to-any-file: scripts/**.sh
+      - any-glob-to-any-file: cliff.toml
+      - any-glob-to-any-file: .claude/**
+      - any-glob-to-any-file: CLAUDE.md
 
-# Add 'feature' label to any PR where the head branch name starts with `feature` or has a `feature` section in the name
+# Branch prefixes, as the git-workflow branch naming uses them
 feature:
-  - head-branch: ["^feature", "feature"]
+  - head-branch: ["^feat/"]
 fix:
-  - head-branch: ["^fix", "fix"]
+  - head-branch: ["^fix/"]
 chore:
-  - head-branch: ["^chore", "chore"]
+  - head-branch: ["^chore/"]
 docs:
-  - head-branch: ["^docs", "docs"]
-security:
-  - head-branch: ["^security", "security"]
+  - head-branch: ["^docs/"]
+bug:
+  - head-branch: ["^bug/"]

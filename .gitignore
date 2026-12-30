@@ -8,3 +8,9 @@ Thumbs.db
 *~
 .idea/
 .vscode/
+
+# Upstream Blood docs fetched per toolchain version (blood-reference skill)
+docs/blood
+
+# Claude Code worktrees
+.claude/worktrees/

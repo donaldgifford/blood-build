@@ -20,8 +20,8 @@ Use [GitHub Issues](https://github.com/donaldgifford/blood-build/issues) for:
   and the error you saw
 - **Feature requests** — describe the problem you are trying to solve, not just
   the solution you have in mind
-- For larger proposals, open an RFC document via `docz create rfc` and
-  link it from the issue.
+- For larger proposals, open an RFC document via `docz create rfc` and link it
+  from the issue.
 
 ## Development Setup
 
@@ -55,13 +55,13 @@ Types: `feat`, `fix`, `docs`, `chore`, `refactor`
 
 - Keep changes focused. One logical change per PR.
 - Add or update tests for any code you change.
-- Run `just lint` and `just test` before pushing.
+- Run `just check` before pushing.
 
 ### 3. Commit
 
 Follow [Conventional Commits](https://www.conventionalcommits.org/):
 
-```
+```text
 feat(cmd): add plan document type
 fix(template): truncate slug at word boundary
 docs: update README with configuration reference
@@ -69,7 +69,8 @@ test(index): add dry-run edge case tests
 ```
 
 Format:
-```
+
+```text
 <type>(<scope>): <imperative subject>
 
 <optional body explaining why, not what>

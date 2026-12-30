@@ -6,6 +6,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [unreleased]
 
+### Other
+
+- Add the Apache-2.0 license
+
 ### Documentation
 
 - Import the blood-build design documents into docz

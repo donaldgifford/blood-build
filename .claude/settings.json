@@ -49,6 +49,7 @@
   },
   "worktree": {
     "baseRef": "fresh",
+    "symlinkDirectories": ["docs/blood"],
     "bgIsolation": "worktree"
   }
 }

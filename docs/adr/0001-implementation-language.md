@@ -47,7 +47,7 @@ Use Blood for the engine and CLI on Linux x86-64.
 
 ### Supporting Data
 
-None yet. [INV-0001](../investigation/0001-reproduce-the-compiler-toolchain.md) has not been run.
+[INV-0001](../investigation/0001-reproduce-the-compiler-toolchain.md) passed on 2026-12-30: seed v0.0.28 checked and tested `pkg/core`, built the compiler from the pin, and the new compiler checked `pkg/core`. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

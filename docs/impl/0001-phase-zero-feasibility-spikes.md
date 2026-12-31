@@ -1,7 +1,7 @@
 ---
 id: IMPL-0001
 title: "Phase zero feasibility spikes"
-status: Draft
+status: Completed
 author: Donald Gifford
 created: 2026-12-30
 ---
@@ -40,6 +40,7 @@ created: 2026-12-30
     - [Tasks](#tasks-6)
     - [Success Criteria](#success-criteria-6)
 - [File Changes](#file-changes)
+- [File Changes](#file-changes-1)
 - [Testing Plan](#testing-plan)
   - [Result record](#result-record)
 - [Dependencies](#dependencies)
@@ -91,9 +92,9 @@ Experiment: [INV-0001](../investigation/0001-reproduce-the-compiler-toolchain.md
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Run [INV-0001](../investigation/0001-reproduce-the-compiler-toolchain.md)
-- [ ] Retain the evidence: toolchain manifest and self-build logs
-- [ ] Write the result record
+- [x] Run [INV-0001](../investigation/0001-reproduce-the-compiler-toolchain.md)
+- [x] Retain the evidence: toolchain manifest and self-build logs
+- [x] Write the result record
 
 <!--docz:tasks:end-->
 
@@ -115,9 +116,9 @@ Experiment: [INV-0002](../investigation/0002-consume-bloodcore-outside-the-compi
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Run [INV-0002](../investigation/0002-consume-bloodcore-outside-the-compiler.md)
-- [ ] Retain the evidence: dependency closure and reuse verdict
-- [ ] Write the result record
+- [x] Run [INV-0002](../investigation/0002-consume-bloodcore-outside-the-compiler.md)
+- [x] Retain the evidence: dependency closure and reuse verdict
+- [x] Write the result record
 
 <!--docz:tasks:end-->
 
@@ -139,9 +140,9 @@ Experiment: [INV-0003](../investigation/0003-build-the-three-action-oracle.md). 
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Run [INV-0003](../investigation/0003-build-the-three-action-oracle.md)
-- [ ] Retain the evidence: per-edit action trace and clean oracle
-- [ ] Write the result record
+- [x] Run [INV-0003](../investigation/0003-build-the-three-action-oracle.md)
+- [x] Retain the evidence: per-edit action trace and clean oracle
+- [x] Write the result record
 
 <!--docz:tasks:end-->
 
@@ -163,9 +164,9 @@ Experiment: [INV-0004](../investigation/0004-recover-a-persistent-build-after-in
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Run [INV-0004](../investigation/0004-recover-a-persistent-build-after-interruption.md)
-- [ ] Retain the evidence: recovery matrix and verified outputs
-- [ ] Write the result record
+- [x] Run [INV-0004](../investigation/0004-recover-a-persistent-build-after-interruption.md)
+- [x] Retain the evidence: recovery matrix and verified outputs
+- [x] Write the result record
 
 <!--docz:tasks:end-->
 
@@ -187,9 +188,9 @@ Experiment: [INV-0005](../investigation/0005-run-and-cancel-native-tools.md). Ca
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Run [INV-0005](../investigation/0005-run-and-cancel-native-tools.md)
-- [ ] Retain the evidence: process lifecycle and cleanup evidence
-- [ ] Write the result record
+- [x] Run [INV-0005](../investigation/0005-run-and-cancel-native-tools.md)
+- [x] Retain the evidence: process lifecycle and cleanup evidence
+- [x] Write the result record
 
 <!--docz:tasks:end-->
 
@@ -211,9 +212,9 @@ Experiment: [INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Run [INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md)
-- [ ] Retain the evidence: raw timings, peak memory and graph seeds
-- [ ] Write the result record
+- [x] Run [INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md)
+- [x] Retain the evidence: raw timings, peak memory and graph seeds
+- [x] Write the result record
 
 <!--docz:tasks:end-->
 
@@ -235,9 +236,9 @@ Experiment: [INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Run [INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph.md)
-- [ ] Retain the evidence: export, mapping, unsupported cases and output diff
-- [ ] Write the result record
+- [x] Run [INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph.md)
+- [x] Retain the evidence: export, mapping, unsupported cases and output diff
+- [x] Write the result record
 
 <!--docz:tasks:end-->
 
@@ -254,9 +255,16 @@ Experiment: [INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph
 <!--docz:file-changes:start-->
 ## File Changes
 
+## File Changes
+
 | File | Action | Description |
 | ---- | ------ | ----------- |
-| None listed in the imported source document | | |
+| `spikes/lib.sh` | Add | Helpers shared by the runners: the pinned checkout, the verified seed, timed steps and the `RESULT` line |
+| `spikes/inv-000N/run.sh` | Add | One runner per experiment. Each works outside the repository and prints `RESULT INV-000N PASS`, `FAIL` or `BLOCKED` |
+| `spikes/inv-000N/` | Add | The Blood packages and fixtures each experiment builds |
+| `spikes/inv-000N/results/` | Add | The small evidence kept for each run. Raw logs stay outside the repository |
+| `docs/investigation/0001` to `0007` | Modify | The result record of each experiment |
+| `docs/adr/0001` to `0012` | Modify | Supporting data. Every ADR stays Proposed |
 
 <!--docz:file-changes:end-->
 

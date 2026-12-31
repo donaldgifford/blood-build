@@ -47,7 +47,7 @@ Target REAPI v2 behind the executor contract after local correctness is establis
 
 ### Supporting Data
 
-None yet. [INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph.md) has not been run.
+[INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph.md) ran on 2026-12-30. It replays actions locally and exercises no remote protocol, so it does not yet bear on this decision. It did show that an exported action names its shell by absolute path, outside its declared inputs, which any remote worker would also need. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

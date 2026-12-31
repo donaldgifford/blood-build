@@ -47,7 +47,7 @@ Lower native definitions and a supported Starlark subset to the same validated a
 
 ### Supporting Data
 
-None yet. [INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph.md) has not been run.
+[INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph.md) ran on 2026-12-30. It replays actions that Bazel has already analyzed. It evaluates no build definition language, so it does not yet bear on this decision. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

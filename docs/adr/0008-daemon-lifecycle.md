@@ -47,7 +47,7 @@ Make the one-shot path complete before adding an optional daemon. Persist reusab
 
 ### Supporting Data
 
-None yet. [INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md) has not been run.
+[INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md) ran on 2026-12-30. An in-memory graph of ten million nodes took about 0.1 seconds to construct, 7 ms to validate and 470 to 616 MiB to hold. Loading a graph from disk in a cold process was not measured, so the experiment does not yet settle whether a resident process is needed. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

@@ -47,7 +47,7 @@ Version compatibility by fixture, platform, Bazel version and feature level. Fai
 
 ### Supporting Data
 
-None yet. [INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph.md) has not been run.
+[INV-0007](../investigation/0007-replay-a-bounded-bazel-action-graph.md) passed on 2026-12-30 for two genrule actions exported by Bazel 9.2.0. They were replayed in independent execution roots with byte-identical outputs, and a file write action and a tagged genrule were refused by name with a reason. Two inputs had to be supplied by hand: Bazel's `genrule-setup.sh` and the shell. No C action was attempted. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

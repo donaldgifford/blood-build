@@ -99,14 +99,14 @@ The first engine code needs a workspace to live in and a gate that runs it. CI l
 - [ ] Install the pinned seed in CI with its SHA-256 verified, as `spikes/lib.sh` does, and run the gate there
 - [ ] Add a `fixtures/` directory with the generator, C source and expected output manifest the demonstration builds
 - [ ] Choose the seed by host in the gate, so that it runs on Linux x86-64 and on macOS arm64
-- [ ] Decide how macOS is gated: a hosted macOS runner, or a recorded run by hand before each milestone
+- [ ] Add a CI job on the hosted `macos-latest` runner that runs the same gate
 
 <!--docz:tasks:end-->
 
 <!--docz:criteria:start-->
 #### Success Criteria
 
-- `just check` runs `blood check`, `blood lint` and `blood test` on every workspace member, on both hosts locally and on Linux in CI
+- `just check` runs `blood check`, `blood lint` and `blood test` on every workspace member, on Linux x86-64 and on macOS arm64, locally and in CI
 - No `.blood/` store appears beside sources
 
 <!--docz:criteria:end-->
@@ -310,7 +310,7 @@ These are open. This plan does not make them.
 | [ADR-0003](../adr/0003-core-package-consumption.md): which `blood_core` helpers to reuse behind an adapter | Any phase that hashes or packs | Proposed, with evidence from [INV-0002](../investigation/0002-consume-bloodcore-outside-the-compiler.md) |
 | The manifest format for M1 | Phase 5 | Not decided. [ADR-0009](../adr/0009-build-definition-languages.md) is Proposed and no experiment bears on it |
 | Supported hosts for M1 | Phase 6 | Linux on x86-64 and macOS on Apple silicon. Decided by Donald Gifford on 2026-12-30. Only NixOS on x86-64 has been tested |
-| How macOS is gated | Phase 1 | Not decided. There is no ARM build node. See below |
+| How macOS is gated | Phase 1 | A GitHub-hosted `macos-latest` runner. Decided by Donald Gifford on 2026-12-30. Not yet tried |
 
 ### The second host
 
@@ -318,9 +318,9 @@ macOS on Apple silicon is a supported host for M1. The pinned seed ships a `maco
 
 - `spikes/lib.sh` downloads the `linux-x86_64` seed only.
 - The spike runners and packages use Linux interfaces: `/proc/self/status` for peak memory, `pgrep -g`, `sha256sum`, `nproc` and `timeout`.
-- CI runs on `ubuntu-latest` only. Until a macOS job exists, macOS results come from a run by hand on a developer machine, and the publication must say so.
+- CI runs on `ubuntu-latest` only.
 
-GitHub's hosted `macos-latest` runners are Apple silicon. Using one is an alternative to a build node of our own. It has not been tried here.
+There is no ARM build node of our own. The macOS gate will run on GitHub's hosted `macos-latest` runner, which is Apple silicon. This has not been tried here. Until that job exists and passes, macOS results come from a run by hand on a developer machine, and the publication must say so.
 
 ### Other dependencies
 

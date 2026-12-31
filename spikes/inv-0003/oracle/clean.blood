@@ -1,0 +1,53 @@
+/// A clean evaluation with no memory. It is written separately from the incremental
+/// evaluator so that the two can disagree.
+namespace oracle
+
+priv fn clean_at(graph: Vec<Action>, files: Map<str, str>, name: str, mut stack: Vec<str>) -> Outcome fails { Fault } {
+    if stack.contains(name) {
+        let path: Vec<str> = []
+        let seen = false
+        for s in stack {
+            if s == name { seen = true }
+            if seen { path.push(s.clone()) }
+        }
+        path.push(name.clone())
+        fail Fault.Cycle(path)
+    }
+    let action = find_action(graph, name)?
+    stack.push(name.clone())
+    let config: Seen = .Absent
+    if action.switch is .Some(sw) {
+        if files.get_view(sw.config) is .Some(text) { config = .Present(text.to_owned()) }
+    }
+    let parts: Vec<str> = []
+    let missing: Option<str> = .None
+    for src in effective_inputs(action, config) {
+        match src {
+            .File(path) => {
+                if files.get_view(path) is .Some(text) {
+                    parts.push(normalize(text.to_owned()))
+                } else {
+                    missing = .Some(path.clone())
+                    break
+                }
+            }
+            .Output(dep) => {
+                match clean_at(graph, files, dep, mut stack)? {
+                    .Built(text) => parts.push(normalize(text))
+                    .Missing(path) => {
+                        missing = .Some(path)
+                        break
+                    }
+                }
+            }
+        }
+    }
+    let _ = stack.pop() ?? ""
+    if missing is .Some(path) { return .Missing(path) }
+    .Built(std.text.join(parts, action.sep))
+}
+
+pub fn clean(graph: Vec<Action>, files: Map<str, str>, name: str) -> Outcome fails { Fault } {
+    let stack: Vec<str> = []
+    clean_at(graph, files, name, mut stack)?
+}

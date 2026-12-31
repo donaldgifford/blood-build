@@ -1,0 +1,132 @@
+/// The incremental evaluator. It keeps, per action, the definition it ran, every read it
+/// made and what it produced. A later build replays the reads and runs the action again
+/// only when one of them saw something else.
+namespace oracle
+
+pub struct Memo {
+    pub action: Action
+    pub reads: Vec<Read>
+    pub outcome: Outcome
+}
+
+pub struct Engine {
+    pub memos: Map<str, Memo>
+    /// With cutoff, a dependent stays valid when its producer ran but produced the same
+    /// text. Without it, any producer that ran invalidates its dependents.
+    pub cutoff: bool = true
+}
+
+pub fn Engine.new() -> Engine { Engine { memos: [] } }
+
+/// What one build did. `executed` counts action bodies that ran. `visited` counts nodes
+/// the evaluator looked at, whether or not they ran.
+pub struct Run {
+    pub executed: Vec<str>
+    pub visited: Vec<str>
+    priv stack: Vec<str>
+    priv done: Map<str, Outcome>
+}
+
+pub fn Run.new() -> Run { Run { executed: [], visited: [], stack: [], done: [] } }
+
+priv fn observe(mut e: Engine, graph: Vec<Action>, files: Map<str, str>, mut run: Run, source: Source) -> Seen fails { Fault } {
+    match source {
+        .File(path) => {
+            if files.get_view(path) is .Some(text) { return .Present(text.to_owned()) }
+            .Absent
+        }
+        .Output(dep) => {
+            match eval(mut e, graph, files, mut run, dep)? {
+                .Built(text) => .Present(text)
+                .Missing(path) => .Failed(path)
+            }
+        }
+    }
+}
+
+/// Whether every recorded read still sees the same thing.
+priv fn still_valid(mut e: Engine, graph: Vec<Action>, files: Map<str, str>, mut run: Run, memo: Memo) -> bool fails { Fault } {
+    for r in memo.reads {
+        let now = observe(mut e, graph, files, mut run, r.source)?
+        if now != r.seen { return false }
+        if !e.cutoff {
+            if r.source is .Output(dep) {
+                if run.executed.contains(dep) { return false }
+            }
+        }
+    }
+    true
+}
+
+/// Run the action with a fresh recorder. The body counts as executed only when every
+/// input was there.
+priv fn execute(mut e: Engine, graph: Vec<Action>, files: Map<str, str>, mut run: Run, action: Action) -> Memo fails { Fault } {
+    let reads: Vec<Read> = []
+    let config: Seen = .Absent
+    if action.switch is .Some(sw) {
+        let source = Source.File(sw.config.clone())
+        config = observe(mut e, graph, files, mut run, source)?
+        reads.push(Read { source, seen: config.clone() })
+    }
+    let parts: Vec<str> = []
+    let missing: Option<str> = .None
+    for source in effective_inputs(action, config) {
+        let seen = observe(mut e, graph, files, mut run, source)?
+        reads.push(Read { source: source.clone(), seen: seen.clone() })
+        match seen {
+            .Present(text) => parts.push(normalize(text))
+            .Failed(path) => {
+                missing = .Some(path)
+                break
+            }
+            .Absent => {
+                if source is .File(path) { missing = .Some(path.clone()) }
+                break
+            }
+        }
+    }
+    if missing is .Some(path) {
+        return Memo { action: action.clone(), reads, outcome: .Missing(path) }
+    }
+    run.executed.push(action.name.clone())
+    Memo { action: action.clone(), reads, outcome: .Built(std.text.join(parts, action.sep)) }
+}
+
+priv fn eval(mut e: Engine, graph: Vec<Action>, files: Map<str, str>, mut run: Run, name: str) -> Outcome fails { Fault } {
+    if run.done.get_view(name) is .Some(o) { return o.to_owned() }
+    if run.stack.contains(name) {
+        let path: Vec<str> = []
+        let seen = false
+        for s in run.stack {
+            if s == name { seen = true }
+            if seen { path.push(s.clone()) }
+        }
+        path.push(name.clone())
+        fail Fault.Cycle(path)
+    }
+    let action = find_action(graph, name)?
+    run.stack.push(name.clone())
+    run.visited.push(name.clone())
+    let prior = e.memos.remove(name)
+    let kept: Option<Memo> = .None
+    if prior is .Some(memo) {
+        if memo.action == action {
+            if still_valid(mut e, graph, files, mut run, memo)? { kept = .Some(memo) }
+        }
+    }
+    let memo = kept ?? execute(mut e, graph, files, mut run, action)?
+    let outcome = memo.outcome.clone()
+    e.memos.insert(name.clone(), memo)
+    let _ = run.stack.pop() ?? ""
+    run.done.insert(name.clone(), outcome.clone())
+    outcome
+}
+
+/// Build every action in graph order within one run and return the last one's outcome.
+pub fn Engine.build_all(mut e: Engine, graph: Vec<Action>, files: Map<str, str>, mut run: Run) -> Outcome fails { Fault } {
+    let last: Outcome = .Missing("")
+    for a in graph {
+        last = eval(mut e, graph, files, mut run, a.name)?
+    }
+    last
+}

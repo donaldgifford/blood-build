@@ -1,0 +1,85 @@
+namespace pstore
+
+priv fn list(names: Vec<str>) -> str {
+    if names.len() == 0 { return "none" }
+    std.text.join(names, ",")
+}
+
+/// The peak resident set of this process in kilobytes, from `/proc/self/status`.
+priv fn peak_kb() -> str needs { std.sys.Fs } {
+    let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch { _ => return "unknown" }
+    for line in status.lines() {
+        if line.starts_with("VmHWM:") { return line[6..line.len()].clone().replace("kB", "").trim() }
+    }
+    "unknown"
+}
+
+priv fn run_build(d: Dirs) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let rep = Report.new()
+    let status = try {
+        build(d, mut rep)?
+        "ok"
+    } catch {
+        BuildFault.Missing(path) => "missing input $path"
+        BuildFault.Io(what) => "io error $what"
+    }
+    let out = "status\t$status\n"
+    out.push("executed\t${list(rep.executed)}\n")
+    out.push("hits\t${list(rep.hits)}\n")
+    out.push("restored\t${list(rep.restored)}\n")
+    out.push("rejected\t${list(rep.rejected)}\n")
+    out.push("conflicts\t${list(rep.conflicts)}\n")
+    for k in rep.keys { out.push("key\t$k\n") }
+    for a in graph() {
+        if rep.outs.get_view(a.name) is .Some(digest) { out.push("out\t${a.name}=$digest\n") }
+    }
+    if rep.outs.get_view("F") is .Some(digest) {
+        let text = try { std.sys.Fs.read_text(d.blob(digest.to_owned()))? } catch { _ => "unreadable" }
+        out.push("result\t$text\n")
+    }
+    out.push("peak_kb\t${peak_kb()}\n")
+    std.sys.Stdio.write_out(out) ?? { return 2 }
+    if status == "ok" { 0 } else { 3 }
+}
+
+/// Open a blob, signal readiness, wait for the go file, then read and verify it.
+priv fn run_hold(d: Dirs, digest: str, go: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let fd = try { std.sys.Fs.open(d.blob(digest), .Read)? } catch { _ => {
+        std.sys.Stdio.write_out("reader\tmissing\n") ?? {}
+        return 4
+    } }
+    try { std.sys.write_text("$go.ready", "ready\n")? } catch { _ => {} }
+    while !(std.sys.Fs.exists(go) ?? false) { std.sys.Clock.sleep(std.time.millis(10)) }
+    let got = try { hash_fd(fd)? } catch { _ => "" }
+    std.sys.Fs.close_quiet(move fd)
+    let verdict = if got == digest { "complete" } else { "mismatch" }
+    std.sys.Stdio.write_out("reader\t$verdict\n") ?? {}
+    if got == digest { 0 } else { 5 }
+}
+
+/// pstore build WS META CAS | collect META CAS [evict] | hold CAS DIGEST GO | hash FILE
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let n = args.len()
+        if n == 4 && args[0] == "build" {
+            return run_build(Dirs { ws: args[1].clone(), meta: args[2].clone(), cas: args[3].clone() })
+        }
+        if n >= 3 && args[0] == "collect" {
+            let d = Dirs { ws: "", meta: args[1].clone(), cas: args[2].clone() }
+            let r = try { collect(d, n == 4 && args[3] == "evict")? } catch { _ => return 2 }
+            std.sys.Stdio.write_out("temporaries\t${r.temporaries}\nblobs\t${r.blobs}\nmanifests\t${r.manifests}\n") ?? {}
+            return 0
+        }
+        if n == 4 && args[0] == "hold" {
+            return run_hold(Dirs { ws: "", meta: "", cas: args[1].clone() }, args[2].clone(), args[3].clone())
+        }
+        if n == 2 && args[0] == "hash" {
+            let h = try { hash_file(args[1])? } catch { _ => return 2 }
+            std.sys.Stdio.write_out("$h\n") ?? {}
+            return 0
+        }
+        std.sys.Stdio.eprintln("usage: pstore build WS META CAS | collect META CAS [evict] | hold CAS DIGEST GO | hash FILE")
+        64
+    }
+}

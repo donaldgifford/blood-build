@@ -1,0 +1,7 @@
+/// The graph and scheduler scaling probe for INV-0006.
+Package {
+    name: "scale"
+    src: "."
+    entry: "scale.main"
+    caps: [.Stdio, .Fs, .Env, .Process, .Clock, .Scheduler]
+}

@@ -1,0 +1,93 @@
+namespace bbprobe
+
+priv fn files(left: Option<[u8]>, right: Option<[u8]>) -> Files {
+    let f = Files.new()
+    if left is .Some(b) { f.put("left.txt", b) }
+    if right is .Some(b) { f.put("right.txt", b) }
+    f
+}
+
+priv fn tool() -> blood_core.ContentDigest { blood_core.input_digest(b"cat 1.0") }
+
+priv fn probe() -> blood_core.Probe { command_probe(tool(), ["cat", "left.txt", "right.txt"]) }
+
+priv fn read(path: str, seen: blood_core.Presence) -> blood_core.Read { blood_core.Read { selector: input(path), seen } }
+
+priv fn present(bytes: [u8]) -> blood_core.Presence { .Present(blood_core.input_digest(bytes)) }
+
+test "an input digest is stable and differs by content" {
+    assert blood_core.input_digest(b"A\n") == blood_core.input_digest(b"A\n")
+    assert blood_core.input_digest(b"A\n") != blood_core.input_digest(b"B\n")
+}
+
+test "a cache key round-trips through its packed bytes" {
+    let key = blood_core.cache_key(probe(), [read("left.txt", present(b"A")), read("right.txt", present(b"B"))]) ?? { assert false; return }
+    let raw = blood_core.packed(key)
+    let back = blood_core.unpacked<blood_core.CacheKey>(raw) ?? { assert false; return }
+    assert back == key
+}
+
+test "a generic stage observes two named inputs and records both" {
+    let rec = Recorder.over(files(.Some(b"A"), .Some(b"B")))
+    let outputs = blood_core.Stage.produce(Concat<Recorder> {}, mut rec, probe().product) ?? { assert false; return }
+    assert outputs.len() == 1
+    assert outputs[0].answer == .Ready(b"AB")
+    assert rec.reads.len() == 2
+    assert rec.reads[0] == read("left.txt", present(b"A"))
+    assert rec.reads[1] == read("right.txt", present(b"B"))
+    assert rec.gap is .None
+}
+
+test "permuted observations give one key" {
+    let a = read("left.txt", present(b"A"))
+    let b = read("right.txt", present(b"B"))
+    let ab = blood_core.cache_key(probe(), [a, b]) ?? { assert false; return }
+    let ba = blood_core.cache_key(probe(), [b, a]) ?? { assert false; return }
+    assert ab == ba
+    assert (blood_core.judgment(ab) ?? { assert false; return }) == (blood_core.judgment(ba) ?? { assert false; return })
+}
+
+test "repeated identical reads fold into one" {
+    let a = read("left.txt", present(b"A"))
+    let b = read("right.txt", present(b"B"))
+    let once = blood_core.cache_key(probe(), [a, b]) ?? { assert false; return }
+    let twice = blood_core.cache_key(probe(), [a, b, a, b, a]) ?? { assert false; return }
+    assert twice.reads.len() == 2
+    assert once == twice
+}
+
+test "conflicting reads of one input are rejected" {
+    let a = read("left.txt", present(b"A"))
+    let other = read("left.txt", present(b"X"))
+    assert (try blood_core.cache_key(probe(), [a, other])) is .Err(.Inconsistent)
+    let gone = read("left.txt", .Absent)
+    assert (try blood_core.cache_key(probe(), [a, gone])) is .Err(.Inconsistent)
+}
+
+test "an absent input and an empty input have different identities" {
+    let b = read("right.txt", present(b"B"))
+    let empty = blood_core.cache_key(probe(), [read("left.txt", present(b"")), b]) ?? { assert false; return }
+    let absent = blood_core.cache_key(probe(), [read("left.txt", .Absent), b]) ?? { assert false; return }
+    assert empty != absent
+    assert (blood_core.judgment(empty) ?? { assert false; return }) != (blood_core.judgment(absent) ?? { assert false; return })
+}
+
+test "the stage itself tells absent from empty" {
+    let with_empty = Recorder.over(files(.Some(b""), .Some(b"B")))
+    let without = Recorder.over(files(.None, .Some(b"B")))
+    let _ = blood_core.Stage.produce(Concat<Recorder> {}, mut with_empty, probe().product) ?? { assert false; return }
+    let _ = blood_core.Stage.produce(Concat<Recorder> {}, mut without, probe().product) ?? { assert false; return }
+    assert with_empty.reads[0].seen == present(b"")
+    assert without.reads[0].seen == .Absent
+}
+
+test "a command with no reads has no key" {
+    assert (try blood_core.cache_key(probe(), [])) is .Err(.Inconsistent)
+}
+
+test "changing the argument vector or the tool changes the request" {
+    let base = blood_core.request_id(probe())
+    assert base != blood_core.request_id(command_probe(tool(), ["cat", "right.txt", "left.txt"]))
+    assert base != blood_core.request_id(command_probe(blood_core.input_digest(b"cat 2.0"), ["cat", "left.txt", "right.txt"]))
+    assert base == blood_core.request_id(probe())
+}

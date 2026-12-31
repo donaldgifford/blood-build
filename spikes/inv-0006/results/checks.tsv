@@ -1,0 +1,14 @@
+check	rows	verdict
+Output equals the serial reference	608	ok
+Dependencies finish before dependents	636	ok
+In-flight never exceeds the worker count	636	ok
+One digest per graph across worker counts and trials	36	ok
+Leaf edit matches the serial reference	568	ok
+Root edit matches the serial reference	568	ok
+Root edit runs every node	568	ok
+Reservations never exceed capacity	636	ok
+Costed runs reserve memory	20	ok
+Permits return and nothing is left in flight	636	ok
+A failing node fails once and stops its dependents	4	ok
+An oversized request is rejected, not waited on	4	ok
+Cancellation stops within one node per worker	4	ok

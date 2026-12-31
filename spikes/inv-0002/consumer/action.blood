@@ -1,0 +1,76 @@
+/// Models one external build action with blood_core's public types.
+namespace bbprobe
+
+/// The files an action can see, by workspace path. A path that is not here is absent.
+pub struct Files {
+    priv facts: Map<blood_core.InputKey, Vec<u8>>
+}
+
+pub fn Files.new() -> Files { Files { facts: [] } }
+
+pub fn Files.put(mut files: Files, path: str, bytes: [u8]) {
+    let .Some(p) = blood_core.WorkspacePath.parse(path) else { return }
+    files.facts.insert(blood_core.asset_key(p), bytes.to_vec())
+}
+
+/// Records every observation a stage makes, in the order it makes them.
+pub struct Recorder {
+    priv files: Files
+    pub reads: Vec<blood_core.Read>
+    pub gap: Option<blood_core.Gap> = .None
+}
+
+pub fn Recorder.over(move files: Files) -> Recorder { Recorder { files, reads: [] } }
+
+impl blood_core.Reads for Recorder {
+    fn observe(mut ctx: Self, selector: blood_core.Selector) -> Option<blood_core.Answer> fails { blood_core.ReadFault } {
+        let key = match selector {
+            blood_core.Selector.Input(id) => id
+            blood_core.Selector.Output(out) => { fail blood_core.ReadFault.Need(out.provider) }
+        }
+        if ctx.files.facts.get_view(key) is .Some(v) {
+            ctx.reads.push(blood_core.Read { selector, seen: .Present(blood_core.input_digest(v.view_of())) })
+            return .Some(.Ready(v.to_owned()))
+        }
+        ctx.reads.push(blood_core.Read { selector, seen: .Absent })
+        .None
+    }
+    fn peer(mut _ctx: Self, _target: blood_core.OutputKey) {}
+    fn untracked(mut ctx: Self, reason: blood_core.Gap) { ctx.gap = .Some(reason) }
+}
+
+/// An external command that reads two named inputs and joins them. It stands for any tool.
+@derive(Copy)
+pub struct Concat<R> {}
+
+/// The selector for a named input file.
+pub fn input(path: str) -> blood_core.Selector {
+    let p = blood_core.WorkspacePath.parse(path) ?? { return .Input(blood_core.InputKey { subject: .Asset(blood_core.ContentDigest.zero()), kind: .AssetBytes }) }
+    .Input(blood_core.asset_key(p))
+}
+
+impl<R: blood_core.Reads> blood_core.Stage<R> for Concat<R> {
+    fn produce(_stage: Self, mut ctx: R, _product: blood_core.Product) -> Vec<blood_core.Output> fails { blood_core.ReadFault } {
+        let out: Vec<u8> = []
+        for path in ["left.txt", "right.txt"] {
+            let seen = blood_core.Reads.observe(mut ctx, input(path))?
+            if seen is .Some(.Ready(bytes)) {
+                for b in bytes { out.push(b) }
+            }
+        }
+        // The closed vocabulary: an output must name one of the compiler's facets.
+        [blood_core.Output { facet: .Generated, answer: .Ready(out) }]
+    }
+}
+
+/// The identity of an external command. The argument vector and tool digest go into
+/// `specialization`. `phase` has no member for "run a tool", so one must be borrowed.
+pub fn command_probe(tool: blood_core.ContentDigest, argv: Vec<str>) -> blood_core.Probe {
+    let space = blood_core.CacheSpace { toolchain: tool, format: 1 }
+    let spec = blood_core.digest("bbprobe.argv.v1", blood_core.packed(argv))
+    let subject: blood_core.Subject = .Root(blood_core.digest("bbprobe.action.v1", b"//demo:concat"))
+    blood_core.Probe {
+        domain: blood_core.domain(space, tool, tool, tool)
+        product: blood_core.Product { subject, phase: .Unit, specialization: .Some(spec) }
+    }
+}

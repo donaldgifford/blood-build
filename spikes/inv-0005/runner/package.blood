@@ -1,0 +1,9 @@
+/// The process runner for INV-0005: run one command in a staging directory with an exact
+/// environment and its own process group, cancel it on request, and promote only its
+/// declared outputs.
+Package {
+    name: "runner"
+    src: "."
+    entry: "runner.main"
+    caps: [.Stdio, .Fs, .Env, .Process, .Clock]
+}

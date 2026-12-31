@@ -1,0 +1,158 @@
+namespace scale
+
+priv fn ms(from: u64, to: u64) -> str {
+    let us = (to - from) / 1000
+    let frac = us % 1000
+    let pad = if frac < 10 { "00" } else if frac < 100 { "0" } else { "" }
+    "${us / 1000}.$pad$frac"
+}
+
+priv fn peak_kb() -> str needs { std.sys.Fs } {
+    let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch {
+        std.sys.IoError { .. } => return "0"
+        std.Malformed { .. } => return "0"
+    }
+    for line in status.lines() {
+        if line.starts_with("VmHWM:") { return line[6..line.len()].clone().replace("kB", "").trim() }
+    }
+    "0"
+}
+
+priv fn atoms(n: u64) -> Vec<std.sync.Atomic<u64>> {
+    let out = Vec.with_capacity<std.sync.Atomic<u64>>(n)
+    for _ in 0..n { out.push(std.sync.Atomic.new(0u64)) }
+    out
+}
+
+priv fn snapshot(vals: Vec<std.sync.Atomic<u64>>) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(vals.len())
+    for i in 0..vals.len() { out.push(vals[i].load(std.sync.Ordering.Relaxed)) }
+    out
+}
+
+/// One edit: change the input of `node`, mark its cone, rebuild the cone with the worker
+/// pool, and compare with the serial references. Returns `dirty, invalidate_ms,
+/// recover_ms, verdict` as tab-separated text.
+priv fn edit(g: Graph, p: Plan, mut inputs: Vec<u64>, vals: Vec<std.sync.Atomic<u64>>, node: u64) -> str needs { std.tasks.Tasks, std.sys.Process } {
+    let before = snapshot(vals)
+    inputs[node] = inputs[node] ^ 0xA5A5u64
+
+    let t0 = std.perf.now_ns()
+    let active = Vec.filled<bool>(g.n, false)
+    let dirty = cone(g, node, mut active)
+    let t1 = std.perf.now_ns()
+    let seen = Seen.new()
+    let s = run(g, p, inputs, active, vals, seen)
+    let t2 = std.perf.now_ns()
+
+    let reference = before.clone()
+    let (ran, ids) = serial_update(g, inputs, node, mut reference, p.work)
+    let fresh = serial(g, inputs, p.work)
+    let ok = s.done == ran && s.ids == ids && digest(snapshot(vals)) == digest(fresh) && digest(reference) == digest(fresh) && ordered_within(g, s, active)
+    let verdict = if ok { "ok" } else { "MISMATCH" }
+    "$dirty\t${s.done}\t${ms(t0, t1)}\t${ms(t1, t2)}\t$verdict"
+}
+
+/// Dependency order among the nodes that ran. A dependency outside the cone did not run
+/// in this build, so only dependencies inside it are checked.
+priv fn ordered_within(g: Graph, s: Sched, active: Vec<bool>) -> bool {
+    for i in 0..g.n {
+        if !active[i] { continue }
+        if s.order[i] == 0u32 { return false }
+        for k in g.dep_at[i].to_u64()..g.dep_at[i + 1].to_u64() {
+            let d = g.deps[k].to_u64()
+            if active[d] && s.order[d] >= s.order[i] { return false }
+        }
+    }
+    true
+}
+
+pub const HEADER: str = "family\tnodes\tedges\tworkers\twork\tmode\tgenerate_ms\tserial_ms\tbuild_ms\tvalidate_ms\tleaf_dirty\tleaf_ran\tleaf_invalidate_ms\tleaf_recover_ms\tleaf_verdict\troot_dirty\troot_ran\troot_invalidate_ms\troot_recover_ms\troot_verdict\tran\tfailed\trejected\tpeak_flight\tpeak_cpu\tcpu_cap\tpeak_mem\tmem_cap\tseen_peak_cpu\tseen_peak_mem\tleft_cpu\tleft_mem\tleft_flight\tordered\tmatches_serial\tdigest\tpeak_kb\n"
+
+priv fn measure(family: str, f: Family, n: u64, p: Plan, mode: str) -> str needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    let t0 = std.perf.now_ns()
+    let g = generate(f, n)
+    let t1 = std.perf.now_ns()
+    let inputs = Vec.with_capacity<u64>(n)
+    for i in 0..n { inputs.push(mix(i, 7)) }
+
+    let t2 = std.perf.now_ns()
+    // Lean mode holds only what a build needs, so that memory per node can be read from it.
+    let reference: Vec<u64> = if mode == "lean" { [] } else { serial(g, inputs, p.work) }
+    let t3 = std.perf.now_ns()
+
+    let vals = atoms(n)
+    let active = Vec.filled<bool>(n, true)
+    let seen = Seen.new()
+    let t4 = std.perf.now_ns()
+    let s = run(g, p, inputs, active, vals, seen)
+    let t5 = std.perf.now_ns()
+    let got = digest(snapshot(vals))
+    let same = if mode == "lean" { "unchecked" } else if got == digest(reference) { "true" } else { "false" }
+
+    // Validation: a request with nothing changed compares every input with the one remembered.
+    let remembered = inputs.clone()
+    let t6 = std.perf.now_ns()
+    let stale: u64 = 0
+    for i in 0..n {
+        if inputs[i] != remembered[i] { stale += 1 }
+    }
+    let t7 = std.perf.now_ns()
+    let _ = stale.black_box()
+
+    let leaf = "0\t0\t0\t0\tskipped"
+    let root = "0\t0\t0\t0\tskipped"
+    if mode == "plain" {
+        leaf = edit(g, p, mut inputs, vals, n - 2)
+        root = edit(g, p, mut inputs, vals, 0)
+    }
+    let order = std.sync.Ordering.Relaxed
+    let row = "$family\t$n\t${g.deps.len()}\t${p.workers}\t${p.work}\t$mode\t${ms(t0, t1)}\t${ms(t2, t3)}\t${ms(t4, t5)}\t${ms(t6, t7)}\t$leaf\t$root"
+    row.push("\t${s.done}\t${s.failed}\t${s.rejected}\t${s.peak_flight}\t${s.peak_cpu}\t${p.cpu_cap}\t${s.peak_mem}\t${p.mem_cap}")
+    row.push("\t${seen.peak_cpu.load(order)}\t${seen.peak_mem.load(order)}\t${s.cpu_used}\t${s.mem_used}\t${s.in_flight}")
+    row.push("\t${ordered(g, s)}\t$same\t$got\t${peak_kb()}\n")
+    row
+}
+
+/// scale header | scale FAMILY NODES WORKERS WORK MODE [PROGRAM]
+/// MODE is plain, lean, costs, fail, oversize, cancel or exec.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "header" {
+            std.sys.Stdio.write_out(HEADER) ?? { return 2 }
+            return 0
+        }
+        if args.len() < 5 { return 64 }
+        let .Some(f) = Family.parse(args[0]) else { return 64 }
+        let n = std.num.parse_u64(args[1]) ?? 0
+        let workers = std.num.parse_u64(args[2]) ?? 0
+        let work = std.num.parse_u64(args[3]) ?? 0
+        let mode = args[4].clone()
+        if n < 4 || workers == 0 { return 64 }
+        let p = Plan { workers, work, cpu_cap: workers, mem_cap: 16 }
+        match mode {
+            "plain" => {}
+            "lean" => {}
+            "costs" => {
+                p.costs = true
+                if p.cpu_cap < 2 { p.cpu_cap = 2 }
+            }
+            "fail" => p.fail_at = n / 2
+            "oversize" => {
+                p.costs = true
+                if p.cpu_cap < 2 { p.cpu_cap = 2 }
+                p.oversize_at = n / 2
+            }
+            "cancel" => p.cancel_after = n / 4
+            "exec" => {
+                if args.len() < 6 { return 64 }
+                p.exec = args[5].clone()
+            }
+            _ => return 64
+        }
+        let row = provide { std.tasks.PoolTasks } { measure(args[0], f, n, p, mode) }
+        std.sys.Stdio.write_out(row) ?? { return 2 }
+        0
+    }
+}

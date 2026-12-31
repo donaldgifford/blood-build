@@ -1,0 +1,4 @@
+cc	/nix/store/wsambrjbn0pzgz2kpflqb9ipaz7jdnk2-clang-wrapper-21.1.8/bin/clang
+cc version	clang version 21.1.8
+job PATH	/nix/store/wsambrjbn0pzgz2kpflqb9ipaz7jdnk2-clang-wrapper-21.1.8/bin:/run/current-system/sw/bin:/etc/profiles/per-user/donald/bin
+kernel	Linux 6.18.68

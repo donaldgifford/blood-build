@@ -1,0 +1,8 @@
+/// The Bazel action replayer for INV-0007. The runner script adds `store.blood` from
+/// INV-0004 and `job.blood` from INV-0005 to this package before building it.
+Package {
+    name: "replay"
+    src: "."
+    entry: "replay.main"
+    caps: [.Stdio, .Fs, .Env, .Process, .Clock]
+}

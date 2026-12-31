@@ -1,0 +1,75 @@
+case	injection	expected_executed	executed	rejected	restored	result	verdict
+Clean build	none, peak 2492 kB for a 16 MiB artifact	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Restart with all data intact	none	none	none	none	none	AB/CD	ok
+Delete the materialized final output	none	none	none	none	F	AB/CD	ok
+Change a materialized copy	append to out/F	none	none	none	F	AB/CD	ok
+Change a materialized copy	append to out/G	none	none	none	G	AB/CD	ok
+Kill mid-blob	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill mid-blob, metadata removed	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill before-install	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill before-install, metadata removed	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill after-install	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill after-install, metadata removed	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill mid-manifest	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill mid-manifest, metadata removed	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill before-commit	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill before-commit, metadata removed	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill after-commit	L	R,F,G	R,F,G	none	L,R,F,G	AB/CD	ok
+Kill after-commit, metadata removed	L	L,R,F,G	L,R,F,G	none	L,R,F,G	AB/CD	ok
+Kill mid-blob	R	R,F,G	R,F,G	none	R,F,G	AB/CD	ok
+Kill mid-blob, metadata removed	R	L,R,F,G	L,R,F,G	none	R,F,G	AB/CD	ok
+Kill before-install	R	R,F,G	R,F,G	none	R,F,G	AB/CD	ok
+Kill before-install, metadata removed	R	L,R,F,G	L,R,F,G	none	R,F,G	AB/CD	ok
+Kill after-install	R	R,F,G	R,F,G	none	R,F,G	AB/CD	ok
+Kill after-install, metadata removed	R	L,R,F,G	L,R,F,G	none	R,F,G	AB/CD	ok
+Kill mid-manifest	R	R,F,G	R,F,G	none	R,F,G	AB/CD	ok
+Kill mid-manifest, metadata removed	R	L,R,F,G	L,R,F,G	none	R,F,G	AB/CD	ok
+Kill before-commit	R	R,F,G	R,F,G	none	R,F,G	AB/CD	ok
+Kill before-commit, metadata removed	R	L,R,F,G	L,R,F,G	none	R,F,G	AB/CD	ok
+Kill after-commit	R	F,G	F,G	none	R,F,G	AB/CD	ok
+Kill after-commit, metadata removed	R	L,R,F,G	L,R,F,G	none	R,F,G	AB/CD	ok
+Kill mid-blob	F	F,G	F,G	none	F,G	AB/CD	ok
+Kill mid-blob, metadata removed	F	L,R,F,G	L,R,F,G	none	F,G	AB/CD	ok
+Kill before-install	F	F,G	F,G	none	F,G	AB/CD	ok
+Kill before-install, metadata removed	F	L,R,F,G	L,R,F,G	none	F,G	AB/CD	ok
+Kill after-install	F	F,G	F,G	none	F,G	AB/CD	ok
+Kill after-install, metadata removed	F	L,R,F,G	L,R,F,G	none	F,G	AB/CD	ok
+Kill mid-manifest	F	F,G	F,G	none	F,G	AB/CD	ok
+Kill mid-manifest, metadata removed	F	L,R,F,G	L,R,F,G	none	F,G	AB/CD	ok
+Kill before-commit	F	F,G	F,G	none	F,G	AB/CD	ok
+Kill before-commit, metadata removed	F	L,R,F,G	L,R,F,G	none	F,G	AB/CD	ok
+Kill after-commit	F	G	G	none	F,G	AB/CD	ok
+Kill after-commit, metadata removed	F	L,R,F,G	L,R,F,G	none	F,G	AB/CD	ok
+Kill mid-blob	G	G	G	none	G	AB/CD	ok
+Kill mid-blob, metadata removed	G	L,R,F,G	L,R,F,G	none	G	AB/CD	ok
+Kill before-install	G	G	G	none	G	AB/CD	ok
+Kill before-install, metadata removed	G	L,R,F,G	L,R,F,G	none	G	AB/CD	ok
+Kill after-install	G	G	G	none	G	AB/CD	ok
+Kill after-install, metadata removed	G	L,R,F,G	L,R,F,G	none	G	AB/CD	ok
+Kill mid-manifest	G	G	G	none	G	AB/CD	ok
+Kill mid-manifest, metadata removed	G	L,R,F,G	L,R,F,G	none	G	AB/CD	ok
+Kill before-commit	G	G	G	none	G	AB/CD	ok
+Kill before-commit, metadata removed	G	L,R,F,G	L,R,F,G	none	G	AB/CD	ok
+Kill after-commit	G	none	none	none	G	AB/CD	ok
+Kill after-commit, metadata removed	G	L,R,F,G	L,R,F,G	none	G	AB/CD	ok
+Reclaim an orphaned blob	kill after-install F, then collect	F,G	F,G	none	F,G	AB/CD	ok
+Reclaim a partial file	kill mid-blob G, then collect	G	G	none	G	AB/CD	ok
+Corrupt a blob	first byte of L	L	L	L	none	AB/CD	ok
+Corrupt a blob	truncate L	L	L	L	none	AB/CD	ok
+Corrupt a blob	first byte of F	F	F	F	none	AB/CD	ok
+Corrupt a blob	truncate F	F	F	F	none	AB/CD	ok
+Corrupt a blob	first byte of G	G	G	G	none	AB/CD	ok
+Corrupt a blob	truncate G	G	G	G	none	AB/CD	ok
+Corrupt every manifest	none	L,R,F,G	L,R,F,G	none	none	AB/CD	ok
+Control: wrong bytes, no rebuild	overwrite out/F	not run	not run	none	none	Z	ok: the check reported "materialized F differs from the clean build"
+Two publishers, equal output	A paused after-install F	F,G	F,G	none	F,G	AB/CD	ok
+Two publishers, different output	A paused after-install L	none	none	none	none	AB/CD	ok
+Two publishers, unsynchronized	ten pairs	none	none	none	none	AB/CD	ok
+Force eviction with an active reader	evict all	L,R,F,G	L,R,F,G	none	none	AB/CD	ok
+Evict a blob, keep its manifest	remove blob G	G	G	G	none	AB/CD	ok
+Relocate input root	none	none	none	none	none	AB/CD	ok
+Replace a with X	edit a	L,F	L,F	none	L,F	XB/CD	ok
+Replace c with Y	edit c	R,F	R,F	none	R,F	AB/YD	ok
+Replace a with A#comment	edit a	L	L	none	none	AB/CD	ok
+Replace one byte of big.bin	edit big.bin	G	G	none	G	AB/CD	ok
+Remove the metadata directory	none	L,R,F,G	L,R,F,G	none	none	AB/CD	ok

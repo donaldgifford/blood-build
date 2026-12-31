@@ -1,0 +1,191 @@
+/// A worker pool over one mutex-guarded ready list, with reservations for simulated CPU
+/// and memory.
+namespace scale
+
+priv const NEVER: u64 = std.u64.MAX
+priv const SCAN: u64 = 32
+
+pub struct Plan {
+    pub workers: u64
+    /// Extra mixing rounds per node: a stand-in for the cost of an action.
+    pub work: u64
+    /// Give nodes different CPU and memory costs.
+    pub costs: bool = false
+    pub cpu_cap: u64
+    pub mem_cap: u64
+    pub fail_at: u64 = NEVER
+    pub oversize_at: u64 = NEVER
+    pub cancel_after: u64 = NEVER
+    /// When set, every node also runs this program.
+    pub exec: str = ""
+}
+
+pub fn Plan.cpu_cost(p: Plan, i: u64) -> u64 {
+    if p.costs && i % 4 == 0 { 2 } else { 1 }
+}
+
+pub fn Plan.mem_cost(p: Plan, i: u64) -> u64 {
+    if i == p.oversize_at { return p.mem_cap + 1 }
+    if p.costs { 1 + i % 8 } else { 0 }
+}
+
+pub struct Sched {
+    pub ready: Vec<u32>
+    pub indeg: Vec<u32>
+    /// The completion sequence number of each node, from 1. Zero means it did not run.
+    pub order: Vec<u32>
+    pub in_flight: u64 = 0
+    pub done: u64 = 0
+    pub ids: u64 = 0
+    pub cpu_used: u64 = 0
+    pub mem_used: u64 = 0
+    pub peak_cpu: u64 = 0
+    pub peak_mem: u64 = 0
+    pub peak_flight: u64 = 0
+    pub failed: u64 = 0
+    pub rejected: u64 = 0
+    pub stop: bool = false
+}
+
+/// What the workers themselves saw, counted outside the scheduler lock.
+pub struct Seen {
+    pub cpu: std.sync.Atomic<u64>
+    pub mem: std.sync.Atomic<u64>
+    pub peak_cpu: std.sync.Atomic<u64>
+    pub peak_mem: std.sync.Atomic<u64>
+}
+
+pub fn Seen.new() -> Seen {
+    Seen {
+        cpu: std.sync.Atomic.new(0u64), mem: std.sync.Atomic.new(0u64)
+        peak_cpu: std.sync.Atomic.new(0u64), peak_mem: std.sync.Atomic.new(0u64)
+    }
+}
+
+priv fn raise(peak: std.sync.Atomic<u64>, now: u64) {
+    let cur = peak.load(std.sync.Ordering.Relaxed)
+    while now > cur {
+        let (seen, ok) = peak.compare_exchange(cur, now, std.sync.Ordering.Relaxed, std.sync.Ordering.Relaxed)
+        if ok { break }
+        cur = seen
+    }
+}
+
+@derive(Copy)
+priv enum Pick {
+    Run(u64)
+    Wait
+    Exit
+}
+
+/// Take the newest ready node whose reservation fits. A node that can never fit is rejected.
+priv fn pick(mut s: Sched, p: Plan) -> Pick {
+    if s.stop { return .Exit }
+    let looked: u64 = 0
+    let k = s.ready.len()
+    while k > 0 && looked < SCAN {
+        k -= 1
+        looked += 1
+        let id = s.ready[k].to_u64()
+        let cpu = p.cpu_cost(id)
+        let mem = p.mem_cost(id)
+        if mem > p.mem_cap || cpu > p.cpu_cap {
+            let last = s.ready.len() - 1
+            s.ready[k] = s.ready[last]
+            s.ready.truncate(last)
+            s.rejected += 1
+            continue
+        }
+        if s.cpu_used + cpu <= p.cpu_cap && s.mem_used + mem <= p.mem_cap {
+            let last = s.ready.len() - 1
+            s.ready[k] = s.ready[last]
+            s.ready.truncate(last)
+            s.cpu_used += cpu
+            s.mem_used += mem
+            s.in_flight += 1
+            if s.cpu_used > s.peak_cpu { s.peak_cpu = s.cpu_used }
+            if s.mem_used > s.peak_mem { s.peak_mem = s.mem_used }
+            if s.in_flight > s.peak_flight { s.peak_flight = s.in_flight }
+            return .Run(id)
+        }
+    }
+    if s.ready.len() == 0 && s.in_flight == 0 { .Exit } else { .Wait }
+}
+
+/// Return the reservation. A node that succeeded releases its dependents.
+priv fn complete(mut s: Sched, g: Graph, p: Plan, active: Vec<bool>, id: u64, ok: bool) {
+    s.cpu_used -= p.cpu_cost(id)
+    s.mem_used -= p.mem_cost(id)
+    s.in_flight -= 1
+    if !ok {
+        s.failed += 1
+        return
+    }
+    s.done += 1
+    s.order[id] = s.done.to_u32()
+    s.ids = s.ids ^ mix(id, 1)
+    for k in g.rdep_at[id].to_u64()..g.rdep_at[id + 1].to_u64() {
+        let r = g.rdeps[k].to_u64()
+        if active[r] {
+            s.indeg[r] -= 1u32
+            if s.indeg[r] == 0u32 { s.ready.push(r.to_u32()) }
+        }
+    }
+    if s.done >= p.cancel_after { s.stop = true }
+}
+
+priv fn worker(g: Graph, p: Plan, inputs: Vec<u64>, active: Vec<bool>, state: std.sync.Mutex<Sched>, vals: Vec<std.sync.Atomic<u64>>, seen: Seen) needs { std.tasks.Tasks, std.sys.Process } {
+    let order = std.sync.Ordering.Relaxed
+    while true {
+        match (state.with { mut s => pick(mut s, p) }) {
+            .Exit => break
+            .Wait => try { std.tasks.sleep(std.time.nanos(50000))? } catch { std.tasks.Cancelled { .. } => break }
+            .Run(id) => {
+                raise(seen.peak_cpu, seen.cpu.fetch_add(p.cpu_cost(id), order) + p.cpu_cost(id))
+                raise(seen.peak_mem, seen.mem.fetch_add(p.mem_cost(id), order) + p.mem_cost(id))
+                let ok = id != p.fail_at
+                if ok && p.exec != "" {
+                    ok = try { std.sys.Process.run_status(std.sys.command(p.exec))?.status == std.sys.Exit.Code { code: 0u8 } } catch { std.sys.IoError { .. } => false }
+                }
+                if ok {
+                    let v = mix(id + 1, inputs[id])
+                    for k in g.dep_at[id].to_u64()..g.dep_at[id + 1].to_u64() { v = mix(v, vals[g.deps[k].to_u64()].load(order)) }
+                    for k in 0..p.work { v = mix(v, k) }
+                    vals[id].store(v, order)
+                }
+                let _ = seen.cpu.fetch_sub(p.cpu_cost(id), order)
+                let _ = seen.mem.fetch_sub(p.mem_cost(id), order)
+                state.with { mut s => complete(mut s, g, p, active, id, ok) }
+            }
+        }
+    }
+}
+
+/// Run every active node with `p.workers` workers and return the scheduler's final state.
+pub fn run(g: Graph, p: Plan, inputs: Vec<u64>, active: Vec<bool>, vals: Vec<std.sync.Atomic<u64>>, seen: Seen) -> Sched needs { std.tasks.Tasks, std.sys.Process } {
+    let s = Sched { ready: [], indeg: Vec.filled<u32>(g.n, 0u32), order: Vec.filled<u32>(g.n, 0u32) }
+    for i in 0..g.n {
+        if !active[i] { continue }
+        let need: u32 = 0
+        for k in g.dep_at[i].to_u64()..g.dep_at[i + 1].to_u64() {
+            if active[g.deps[k].to_u64()] { need += 1u32 }
+        }
+        s.indeg[i] = need
+        if need == 0u32 { s.ready.push(i.to_u32()) }
+    }
+    let state = std.sync.Mutex.new(s)
+    std.tasks.for_n_unordered(p.workers, p.workers) { _ => worker(g, p, inputs, active, state, vals, seen) }
+    std.sync.Mutex.into_inner(move state)
+}
+
+/// Whether every dependency of every node that ran finished before it.
+pub fn ordered(g: Graph, s: Sched) -> bool {
+    for i in 0..g.n {
+        if s.order[i] == 0u32 { continue }
+        for k in g.dep_at[i].to_u64()..g.dep_at[i + 1].to_u64() {
+            let d = s.order[g.deps[k].to_u64()]
+            if d == 0u32 || d >= s.order[i] { return false }
+        }
+    }
+    true
+}

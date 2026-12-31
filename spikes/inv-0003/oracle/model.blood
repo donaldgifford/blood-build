@@ -1,0 +1,79 @@
+/// The fixture's vocabulary: where an action's input comes from, what a read saw, and
+/// what an action produced.
+namespace oracle
+
+/// Where one input comes from.
+@derive(Eq)
+pub enum Source {
+    File(str)
+    Output(str)
+}
+
+/// What one read saw. Absence is an observation, not a missing one.
+@derive(Eq)
+pub enum Seen {
+    Absent
+    Present(str)
+    /// A producing action failed. The text is the input it could not find.
+    Failed(str)
+}
+
+@derive(Eq)
+pub struct Read {
+    pub source: Source
+    pub seen: Seen
+}
+
+/// An optional configuration file. When it exists, its text names the file that replaces
+/// the input in `slot`.
+@derive(Eq)
+pub struct Switch {
+    pub config: str
+    pub slot: u64
+}
+
+/// One action: join the normalized text of its inputs with `sep`.
+@derive(Eq)
+pub struct Action {
+    pub name: str
+    pub inputs: Vec<Source>
+    pub sep: str
+    pub switch: Option<Switch> = .None
+}
+
+@derive(Eq)
+pub enum Outcome {
+    Built(str)
+    /// The action did not run because this input was missing.
+    Missing(str)
+}
+
+pub enum Fault {
+    /// The dependency path that closes on itself, first and last entry equal.
+    Cycle(Vec<str>)
+    UnknownAction(str)
+}
+
+/// Strip from the first `#`, then trim.
+pub fn normalize(text: str) -> str {
+    let end = text.find("#") ?? text.len()
+    text[0..end].trim()
+}
+
+priv fn find_action(graph: Vec<Action>, name: str) -> Action fails { Fault } {
+    for a in graph {
+        if a.name == name { return a.clone() }
+    }
+    fail Fault.UnknownAction(name.clone())
+}
+
+/// The inputs an action reads once its optional configuration is applied.
+priv fn effective_inputs(action: Action, config: Seen) -> Vec<Source> {
+    let inputs = action.inputs.clone()
+    if action.switch is .Some(sw) {
+        if config is .Present(text) {
+            if sw.slot < inputs.len() { inputs[sw.slot] = Source.File(normalize(text)) }
+        }
+    }
+    inputs
+}

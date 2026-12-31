@@ -23,6 +23,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - Publish the M0 hosts, exclusions and recipe
 - *(impl)* Plan M1, the local engine
 - *(impl)* Gate macOS on a hosted runner
+- *(impl)* Pin the compiler through the workspace manifest
 
 ### Miscellaneous Tasks
 

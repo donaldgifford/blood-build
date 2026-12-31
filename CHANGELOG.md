@@ -6,6 +6,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [unreleased]
 
+### Features
+
+- *(spikes)* Add the phase zero spike runners
+
 ### Other
 
 - Add the Apache-2.0 license
@@ -14,6 +18,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Import the blood-build design documents into docz
 - Describe the project in README and add CLAUDE.md
+- Record the phase zero spike results
+- Point CLAUDE.md at the spike runners
 
 ### Miscellaneous Tasks
 

@@ -30,6 +30,7 @@ These documents are managed with [docz](https://github.com/donaldgifford/docz). 
 - [IMPL-0001 · Phase zero feasibility spikes](impl/0001-phase-zero-feasibility-spikes.md)
 - [DESIGN-0007 · Benchmark protocol and comparison rules](design/0007-benchmark-protocol-and-comparison-rules.md)
 - [IMPL-0002 · Milestones and release gates](impl/0002-milestones-and-release-gates.md)
+- [IMPL-0003 · M1 local engine](impl/0003-m1-local-engine.md)
 
 ## Feasibility experiments
 

@@ -47,7 +47,7 @@ Use a bounded ready queue with CPU and memory reservations and a serial referenc
 
 ### Supporting Data
 
-None yet. [INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md) has not been run.
+[INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md) passed its acceptance rules on 2026-12-30. A worker pool with CPU and memory reservations gave identical outputs at 1, 2, 4 and 16 workers on graphs of up to ten million nodes, and drained cleanly after failure, an oversized request and cancellation. One global lock cost about 80 ns a node and scaled negatively on wide graphs of free actions. With 2 microseconds of work per node it reached 3.9 times at 16 workers. The timings did not follow the full benchmark protocol. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

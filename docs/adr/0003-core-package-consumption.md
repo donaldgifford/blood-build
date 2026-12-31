@@ -47,7 +47,7 @@ Try blood_core unchanged behind a small adapter. Accept partial reuse when only 
 
 ### Supporting Data
 
-None yet. [INV-0002](../investigation/0002-consume-bloodcore-outside-the-compiler.md) has not been run.
+[INV-0002](../investigation/0002-consume-bloodcore-outside-the-compiler.md) ran on 2026-12-30. `blood_core` loads alone and its public helpers work for an independent consumer, but a generic stage must name a compiler `Phase` and `Facet`. That supports partial reuse behind an adapter. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

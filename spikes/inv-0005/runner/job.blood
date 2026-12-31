@@ -1,0 +1,105 @@
+namespace runner
+
+pub struct Job {
+    pub argv: Vec<str>
+    /// The directory the command runs in. It is removed when the job ends.
+    pub stage: str
+    /// Where declared outputs go when the command succeeds.
+    pub dest: str
+    /// Paths relative to `stage` that the command must produce.
+    pub outputs: Vec<str>
+    /// The whole child environment, as `KEY=VALUE`.
+    pub env: Vec<str>
+    /// The job is cancelled when this file appears. Empty means never.
+    pub cancel_file: str
+    pub stdout_to: str
+    pub stderr_to: str
+}
+
+pub enum Status {
+    Ok
+    Exit(u8)
+    Signal(u8)
+    Cancelled
+    MissingOutput(str)
+    SpawnError(str)
+}
+
+pub struct Report {
+    pub status: Status
+    pub pid: u32
+    pub stdout_bytes: u64
+    pub stderr_bytes: u64
+}
+
+priv const SLICE_NS: u64 = 20000000
+
+priv fn command_of(job: Job) -> std.sys.Command {
+    let cmd = std.sys.command(job.argv[0])
+    for i in 1..job.argv.len() { std.sys.arg(mut cmd, job.argv[i]) }
+    std.sys.in_dir(mut cmd, job.stage)
+    cmd.env = .Some(job.env.clone())
+    cmd
+}
+
+priv fn save(path: str, text: str) needs { std.sys.Fs } {
+    if path == "" { return }
+    try { std.sys.write_text(path, text)? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Move each declared output to `dest`. Returns the first one that is not there.
+priv fn promote(job: Job) -> Option<str> needs { std.sys.Fs } {
+    for out in job.outputs {
+        if !(std.sys.Fs.exists("${job.stage}/$out") ?? false) { return .Some(out.clone()) }
+    }
+    for out in job.outputs {
+        try { std.sys.Fs.rename("${job.stage}/$out", "${job.dest}/$out")? } catch {
+            std.sys.IoError { .. } => return .Some(out.clone())
+        }
+    }
+    .None
+}
+
+/// Run the job to its end or to cancellation. The staging directory is removed either way.
+pub fn run(job: Job) -> Report needs { std.sys.Fs, std.sys.Process } {
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    let child = try { std.sys.spawn_io(command_of(job), opts)? } catch {
+        e => return Report { status: .SpawnError(std.text.show(e)), pid: 0, stdout_bytes: 0, stderr_bytes: 0 }
+    }
+    let pid = child.pid()
+    let stop = false
+    let done = false
+    while !stop && !done {
+        match try child.wait_within(SLICE_NS) {
+            .Ok(seen) => { if seen is .Some(_) { done = true } }
+            .Err(_) => stop = true
+        }
+        if !done && job.cancel_file != "" && (std.sys.Fs.exists(job.cancel_file) ?? false) { stop = true }
+    }
+    let rep = Report { status: .Cancelled, pid, stdout_bytes: 0, stderr_bytes: 0 }
+    if stop {
+        // Kills the whole process group and reaps the leader.
+        child.abort()
+    } else {
+        match try child.close() {
+            .Ok(out) => {
+                rep.stdout_bytes = out.stdout.len()
+                rep.stderr_bytes = out.stderr.len()
+                save(job.stdout_to, out.stdout)
+                save(job.stderr_to, out.stderr)
+                rep.status = match out.status {
+                    .Code { code } => if code == 0 { Status.Ok } else { Status.Exit(code) }
+                    .Signal { number } => Status.Signal(number)
+                    .Unknown => Status.SpawnError("unknown wait status")
+                }
+            }
+            .Err(e) => rep.status = .SpawnError(std.text.show(e))
+        }
+    }
+    if rep.status is .Ok {
+        if promote(job) is .Some(missing) { rep.status = .MissingOutput(missing) }
+    }
+    try { std.sys.Fs.remove_tree(job.stage)? } catch { std.sys.IoError { .. } => {} }
+    rep
+}

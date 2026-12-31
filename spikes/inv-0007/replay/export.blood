@@ -1,0 +1,124 @@
+/// Read `bazel aquery --output=jsonproto` into flat actions with whole paths.
+namespace replay
+
+pub struct Action {
+    pub label: str
+    pub mnemonic: str
+    pub key: str
+    pub argv: Vec<str>
+    /// `KEY=VALUE`, as the export lists them.
+    pub env: Vec<str>
+    /// Execution requirement keys.
+    pub requirements: Vec<str>
+    /// Paths relative to the execution root.
+    pub inputs: Vec<str>
+    pub outputs: Vec<str>
+}
+
+pub struct BadExport {
+    pub what: str
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? std.json.Value.Null }
+priv fn text(v: std.json.Value, key: str) -> str { field(v, key).as_str() ?? "" }
+priv fn num(v: std.json.Value, key: str) -> u64 { field(v, key).as_u64() ?? 0 }
+
+priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let a = field(v, key)
+    let out: Vec<std.json.Value> = []
+    if !a.is_array() { return out }
+    for i in 0..a.len() { out.push(a.at(i) ?? std.json.Value.Null) }
+    out
+}
+
+priv fn nums(v: std.json.Value, key: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in items(v, key) { out.push(x.as_u64() ?? 0) }
+    out
+}
+
+priv struct Fragment {
+    label: str
+    parent: u64
+}
+
+priv struct DepSet {
+    direct: Vec<u64>
+    transitive: Vec<u64>
+}
+
+priv struct Tables {
+    fragments: Map<u64, Fragment>
+    artifacts: Map<u64, u64>
+    depsets: Map<u64, DepSet>
+    targets: Map<u64, str>
+}
+
+priv fn path_of(t: Tables, artifact: u64) -> str {
+    let parts: Vec<str> = []
+    let at = t.artifacts.get(artifact) ?? 0
+    while at != 0 {
+        if t.fragments.get_view(at) is .Some(f) {
+            parts.push(f.label.clone())
+            at = f.parent
+        } else {
+            at = 0
+        }
+    }
+    let out = ""
+    let k = parts.len()
+    while k > 0 {
+        k -= 1
+        if out.len() > 0 { out.push("/") }
+        out.push(parts[k])
+    }
+    out
+}
+
+priv fn expand(t: Tables, set: u64, mut seen: Set<u64>, mut out: Vec<u64>) {
+    if !seen.insert(set) { return }
+    let direct: Vec<u64> = []
+    let transitive: Vec<u64> = []
+    if t.depsets.get_view(set) is .Some(d) {
+        direct = d.direct.clone()
+        transitive = d.transitive.clone()
+    }
+    for s in transitive { expand(t, s, mut seen, mut out) }
+    for a in direct {
+        if !out.contains(a) { out.push(a) }
+    }
+}
+
+pub fn load(json: str) -> Vec<Action> fails { BadExport } {
+    let root = try { std.json.Value.parse(json)? } catch { std.json.Bad { .. } => fail BadExport { what: "the export is not JSON" } }
+    if !root.is_object() { fail BadExport { what: "the export is not a JSON object" } }
+    let t = Tables { fragments: [], artifacts: [], depsets: [], targets: [] }
+    for f in items(root, "pathFragments") {
+        t.fragments.insert(num(f, "id"), Fragment { label: text(f, "label"), parent: num(f, "parentId") })
+    }
+    for a in items(root, "artifacts") { t.artifacts.insert(num(a, "id"), num(a, "pathFragmentId")) }
+    for d in items(root, "depSetOfFiles") {
+        t.depsets.insert(num(d, "id"), DepSet { direct: nums(d, "directArtifactIds"), transitive: nums(d, "transitiveDepSetIds") })
+    }
+    for g in items(root, "targets") { t.targets.insert(num(g, "id"), text(g, "label")) }
+
+    let out: Vec<Action> = []
+    for a in items(root, "actions") {
+        let act = Action {
+            label: t.targets.get(num(a, "targetId")) ?? "unknown target"
+            mnemonic: text(a, "mnemonic")
+            key: text(a, "actionKey")
+            argv: [], env: [], requirements: [], inputs: [], outputs: []
+        }
+        for x in items(a, "arguments") { act.argv.push(x.as_str() ?? "") }
+        for e in items(a, "environmentVariables") { act.env.push("${text(e, "key")}=${text(e, "value")}") }
+        for e in items(a, "executionInfo") { act.requirements.push(text(e, "key")) }
+        let seen: Set<u64> = []
+        let ids: Vec<u64> = []
+        for s in nums(a, "inputDepSetIds") { expand(t, s, mut seen, mut ids) }
+        for id in ids { act.inputs.push(path_of(t, id)) }
+        for id in nums(a, "outputIds") { act.outputs.push(path_of(t, id)) }
+        out.push(act)
+    }
+    out
+}

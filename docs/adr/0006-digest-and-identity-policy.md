@@ -47,7 +47,7 @@ Tag digests with algorithm and format version. Reserve a separate namespace for 
 
 ### Supporting Data
 
-None yet. [INV-0004](../investigation/0004-recover-a-persistent-build-after-interruption.md) has not been run.
+[INV-0004](../investigation/0004-recover-a-persistent-build-after-interruption.md) passed on 2026-12-30. Action keys built from workspace-relative paths and BLAKE3 content digests were identical after the input root moved, and a corrupted or truncated blob was rejected by its digest. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

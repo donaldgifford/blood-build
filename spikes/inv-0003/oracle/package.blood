@@ -1,0 +1,7 @@
+/// The three-action oracle for INV-0003: an in-memory evaluator with a counting executor.
+Package {
+    name: "oracle"
+    src: "."
+    entry: "oracle.main"
+    caps: [.Stdio]
+}

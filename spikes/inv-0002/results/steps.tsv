@@ -1,0 +1,7 @@
+alone-load	0	0.1
+alone-check	0	0.2
+alone-test	0	1.2
+consumer-check	0	0.2
+consumer-test	0	0.5
+consumer-lint	0	0.2
+control	1	0.6

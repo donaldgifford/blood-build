@@ -1,0 +1,192 @@
+/// Blobs, manifests and the publication protocol.
+///
+/// An output is published in this order: write a temporary file and sync it, rename it to
+/// its digest, write the manifest under a lock, then copy the blob into the workspace. A
+/// fault point sits at each boundary.
+namespace pstore
+
+pub struct Dirs {
+    pub ws: str
+    pub meta: str
+    pub cas: str
+}
+
+priv const CHUNK: u64 = 65536
+
+pub fn Dirs.blob(d: Dirs, digest: str) -> str { "${d.cas}/blobs/$digest" }
+pub fn Dirs.manifest(d: Dirs, key: str) -> str { "${d.meta}/ac/$key" }
+
+pub fn Dirs.prepare(d: Dirs) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${d.cas}/blobs")?
+    std.sys.Fs.make_dir_all("${d.cas}/tmp")?
+    std.sys.Fs.make_dir_all("${d.meta}/ac")?
+    std.sys.Fs.make_dir_all("${d.meta}/tmp")?
+    std.sys.Fs.make_dir_all("${d.ws}/out")?
+}
+
+/// Kill this process with SIGKILL when `PSTORE_FAULT` is `point:action`. Nothing runs
+/// after it: no buffers flush and no cleanup happens.
+pub fn fault(point: str, action: str) needs { std.sys.Env, std.sys.Process } {
+    let want = std.sys.Env.var("PSTORE_FAULT") ?? ""
+    if want != "$point:$action" { return }
+    try { std.sys.Process.kill(std.sys.Process.pid().to_u64(), 9)? } catch { _ => {} }
+    std.sys.Process.exit(137)
+}
+
+/// Wait at `point:action` when `PSTORE_PAUSE` names it. The process writes `GO.ready`,
+/// then sleeps until the file `GO` exists. The form is `point:action:GO`.
+pub fn pause(point: str, action: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let want = std.sys.Env.var("PSTORE_PAUSE") ?? ""
+    let prefix = "$point:$action:"
+    if !want.starts_with(prefix) { return }
+    let go = want[prefix.len()..want.len()].clone()
+    try { std.sys.write_text("$go.ready", "ready\n")? } catch { _ => {} }
+    while !(std.sys.Fs.exists(go) ?? false) {
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}
+
+priv fn hash_fd(fd: std.os.Fd) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let h = std.hash.Blake3.new()
+    let buf = std.bytes.Bytes.with_capacity(CHUNK)
+    let at: u64 = 0
+    while true {
+        buf.clear()
+        let n = std.sys.Fs.read_at(fd, at, CHUNK, mut buf)?
+        if n == 0 { break }
+        h.update(buf.view_of())
+        at = at + n
+    }
+    std.enc.hex_str(h.finish())
+}
+
+/// The digest of a file, read in chunks.
+pub fn hash_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    let r = try hash_fd(fd)
+    std.sys.Fs.close_quiet(move fd)
+    r?
+}
+
+pub fn hash_bytes(bytes: [u8]) -> str { std.enc.hex_str(std.hash.blake3(bytes)) }
+
+/// What an action writes: bytes held in memory, or a file to copy in chunks.
+pub enum Body {
+    Bytes(Vec<u8>)
+    CopyOf(str)
+}
+
+priv fn write_body(fd: std.os.Fd, body: Body, action: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let h = std.hash.Blake3.new()
+    match body {
+        .Bytes(bytes) => {
+            let half = bytes.len() / 2
+            std.sys.Fs.write_all(fd, bytes.view_of()[0..half])?
+            fault("mid-blob", action)
+            std.sys.Fs.write_all(fd, bytes.view_of()[half..bytes.len()])?
+            h.update(bytes.view_of())
+        }
+        .CopyOf(path) => {
+            let src = std.sys.Fs.open(path, .Read)?
+            let r = try copy_fd(src, fd, mut h, action)
+            std.sys.Fs.close_quiet(move src)
+            r?
+        }
+    }
+    std.sys.Fs.sync(fd, .Stable)?
+    std.enc.hex_str(h.finish())
+}
+
+priv fn copy_fd(src: std.os.Fd, dst: std.os.Fd, mut h: std.hash.Blake3, action: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let total = std.sys.Fs.size(src)?
+    let buf = std.bytes.Bytes.with_capacity(CHUNK)
+    let at: u64 = 0
+    let tripped = false
+    while true {
+        buf.clear()
+        let n = std.sys.Fs.read_at(src, at, CHUNK, mut buf)?
+        if n == 0 { break }
+        std.sys.Fs.write_all(dst, buf.view_of())?
+        h.update(buf.view_of())
+        at = at + n
+        if !tripped && at >= total / 2 {
+            tripped = true
+            fault("mid-blob", action)
+        }
+    }
+}
+
+/// Write `body` to a temporary file, sync it, and rename it to its digest. Returns the digest.
+pub fn install(d: Dirs, action: str, body: Body) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let tmp = "${d.cas}/tmp/${std.sys.Process.pid()}-$action"
+    let fd = std.sys.Fs.open(tmp, .Truncate)?
+    let r = try write_body(fd, body, action)
+    std.sys.Fs.close_quiet(move fd)
+    let digest = r?
+    fault("before-install", action)
+    std.sys.Fs.rename(tmp, d.blob(digest))?
+    fault("after-install", action)
+    pause("after-install", action)
+    digest
+}
+
+/// The digest a manifest names, if the manifest is well formed.
+pub fn read_manifest(d: Dirs, key: str) -> Option<str> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(d.manifest(key))? } catch { _ => return .None }
+    let parts = text.trim().split(" ")
+    if parts.len() != 3 { return .None }
+    if parts[0] != "v1" || parts[1].len() != 64 || parts[2] != "end" { return .None }
+    .Some(parts[1].clone())
+}
+
+/// Whether the blob exists and hashes to its name. A blob that does not is removed.
+pub fn blob_ok(d: Dirs, digest: str) -> bool needs { std.sys.Fs } {
+    let path = d.blob(digest)
+    let got = try { hash_file(path)? } catch { _ => return false }
+    if got == digest { return true }
+    try { std.sys.Fs.remove(path)? } catch { _ => {} }
+    false
+}
+
+pub enum Commit {
+    Written
+    /// Another publisher committed a different output for this key first. It is kept.
+    Conflict(str)
+}
+
+/// Commit `key -> digest`. One lock serializes publishers. A valid manifest that names a
+/// different, intact blob wins and is reported as a conflict.
+pub fn commit(d: Dirs, action: str, key: str, digest: str) -> Commit needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.with_lock("${d.meta}/lock", .Exclusive) {
+        if read_manifest(d, key) is .Some(kept) {
+            if kept != digest && blob_ok(d, kept) { return Commit.Conflict(kept) }
+        }
+        let tmp = "${d.meta}/tmp/${std.sys.Process.pid()}-$key"
+        let line = "v1 $digest end\n"
+        let half = line.len() / 2
+        let fd = std.sys.Fs.open(tmp, .Truncate)?
+        let r = try {
+            std.sys.Fs.write_all(fd, std.bytes.of_str(line).view_of()[0..half])?
+            fault("mid-manifest", action)
+            std.sys.Fs.write_all(fd, std.bytes.of_str(line).view_of()[half..line.len()])?
+            std.sys.Fs.sync(fd, .Stable)?
+        }
+        std.sys.Fs.close_quiet(move fd)
+        r?
+        fault("before-commit", action)
+        std.sys.Fs.rename(tmp, d.manifest(key))?
+        fault("after-commit", action)
+        Commit.Written
+    }?
+}
+
+/// Make `ws/out/NAME` hold the blob's bytes. Returns true when it had to be written.
+pub fn materialize(d: Dirs, name: str, digest: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${d.ws}/out/$name"
+    let have = try { hash_file(path)? } catch { _ => "" }
+    if have == digest { return false }
+    let tmp = "$path.tmp"
+    let _ = std.sys.Fs.copy_file(d.blob(digest), tmp)?
+    std.sys.Fs.rename(tmp, path)?
+    true
+}

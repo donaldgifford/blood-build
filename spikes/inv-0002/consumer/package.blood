@@ -1,0 +1,7 @@
+/// An independent consumer of blood_core for INV-0002. It imports only the public API.
+Package {
+    name: "bbprobe"
+    src: "."
+    caps: []
+    deps: [Dep { name: "blood_core" }]
+}

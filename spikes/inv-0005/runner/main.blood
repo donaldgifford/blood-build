@@ -1,0 +1,53 @@
+namespace runner
+
+priv const USAGE: str = "usage: runner --stage DIR --dest DIR [--out PATH]... [--env K=V]... [--cancel-file PATH] [--stdout FILE] [--stderr FILE] -- ARGV..."
+
+priv fn parse(args: Vec<str>) -> Option<Job> {
+    let job = Job { argv: [], stage: "", dest: "", outputs: [], env: [], cancel_file: "", stdout_to: "", stderr_to: "" }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i].clone()
+        if flag == "--" {
+            for k in (i + 1)..args.len() { job.argv.push(args[k].clone()) }
+            break
+        }
+        if i + 1 >= args.len() { return .None }
+        let value = args[i + 1].clone()
+        match flag {
+            "--stage" => job.stage = value
+            "--dest" => job.dest = value
+            "--out" => job.outputs.push(value)
+            "--env" => job.env.push(value)
+            "--cancel-file" => job.cancel_file = value
+            "--stdout" => job.stdout_to = value
+            "--stderr" => job.stderr_to = value
+            _ => return .None
+        }
+        i = i + 2
+    }
+    if job.argv.len() == 0 || job.stage == "" || job.dest == "" { return .None }
+    .Some(job)
+}
+
+/// Exit 0 when the job succeeded, the command's own code when it failed, 128 plus the
+/// signal when one killed it, 124 when cancelled, 125 for a missing output, 126 otherwise.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let .Some(job) = parse(std.os.args()) else {
+            std.sys.Stdio.eprintln(USAGE)
+            return 64
+        }
+        let rep = run(job)
+        let (name, detail, code) = match rep.status {
+            .Ok => ("ok", "", 0u8)
+            .Exit(c) => ("exit", "$c", c)
+            .Signal(n) => ("signal", "$n", 128u8 + n)
+            .Cancelled => ("cancelled", "", 124u8)
+            .MissingOutput(path) => ("missing-output", path.clone(), 125u8)
+            .SpawnError(what) => ("spawn-error", what.clone(), 126u8)
+        }
+        let text = "status\t$name\ndetail\t$detail\npid\t${rep.pid}\nstdout_bytes\t${rep.stdout_bytes}\nstderr_bytes\t${rep.stderr_bytes}\n"
+        std.sys.Stdio.write_out(text) ?? { return 2 }
+        code
+    }
+}

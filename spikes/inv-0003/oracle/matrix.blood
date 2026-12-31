@@ -1,0 +1,172 @@
+/// The edit matrix from INV-0003, as data. Each row starts from a fresh copy of the warmed
+/// baseline, applies one change, builds, and compares the result with a clean evaluation.
+namespace oracle
+
+pub enum Edit {
+    /// Build again with nothing changed. A touch changes no content, so it is the same row.
+    Nothing
+    Put { path: str, text: str }
+    Delete(str)
+    /// Give an action one more input.
+    AddInput { action: str, source: Source }
+}
+
+pub struct Case {
+    pub change: str
+    pub edit: Edit
+    /// The action bodies that must run, in any order.
+    pub runs: Vec<str>
+    /// The final outcome, as `show_outcome` prints it.
+    pub result: str
+}
+
+pub struct Row {
+    pub order: str
+    pub change: str
+    pub expected_runs: str
+    pub executed: str
+    pub visited: str
+    pub result: str
+    pub clean: str
+    pub ok: bool
+}
+
+/// The fixture graph. `reverse` swaps the two independent actions.
+pub fn graph(reverse: bool) -> Vec<Action> {
+    let l = Action { name: "L", inputs: [.File("a"), .File("b")], sep: "" }
+    let r = Action { name: "R", inputs: [.File("c"), .File("d")], sep: "" }
+    let f = Action { name: "F", inputs: [.Output("L"), .Output("R")], sep: "/" }
+    if reverse { return [r, l, f] }
+    [l, r, f]
+}
+
+pub fn fixture() -> Map<str, str> {
+    let files: Map<str, str> = []
+    files.insert("a", "A\n")
+    files.insert("b", "B\n")
+    files.insert("c", "C\n")
+    files.insert("d", "D\n")
+    files
+}
+
+pub fn cases() -> Vec<Case> {
+    [
+        Case { change: "Repeat or touch a", edit: .Nothing, runs: [], result: "AB/CD" }
+        Case { change: "Replace a with X", edit: .Put { path: "a", text: "X\n" }, runs: ["L", "F"], result: "XB/CD" }
+        Case { change: "Replace c with Y", edit: .Put { path: "c", text: "Y\n" }, runs: ["R", "F"], result: "AB/YD" }
+        Case { change: "Replace a with A#comment", edit: .Put { path: "a", text: "A#comment\n" }, runs: ["L"], result: "AB/CD" }
+        Case { change: "Delete b", edit: .Delete("b"), runs: [], result: "missing input b" }
+        Case { change: "Add an edge from F back into L", edit: .AddInput { action: "L", source: .Output("F") }, runs: [], result: "cycle F > L > F" }
+    ]
+}
+
+pub fn show_outcome(o: Outcome) -> str {
+    match o {
+        .Built(text) => text.clone()
+        .Missing(path) => "missing input $path"
+    }
+}
+
+/// A cycle has no first node. Start it at its smallest name so that two walks that enter
+/// the same cycle at different nodes report the same path.
+priv fn rotated(path: Vec<str>) -> Vec<str> {
+    if path.len() < 2 { return path.clone() }
+    let n = path.len() - 1
+    let first: u64 = 0
+    for i in 1..n {
+        if path[i] < path[first] { first = i }
+    }
+    let out: Vec<str> = []
+    for i in 0..n { out.push(path[(first + i) % n].clone()) }
+    out.push(path[first].clone())
+    out
+}
+
+pub fn show_fault(f: Fault) -> str {
+    match f {
+        .Cycle(path) => "cycle ${std.text.join(rotated(path), " > ")}"
+        .UnknownAction(name) => "unknown action $name"
+    }
+}
+
+priv fn sorted(names: Vec<str>) -> str {
+    let copy = names.clone()
+    copy.sort()
+    if copy.len() == 0 { return "none" }
+    std.text.join(copy, ",")
+}
+
+priv fn in_order(names: Vec<str>) -> str {
+    if names.len() == 0 { return "none" }
+    std.text.join(names, ",")
+}
+
+pub fn apply(edit: Edit, mut graph: Vec<Action>, mut files: Map<str, str>) {
+    match edit {
+        .Nothing => {}
+        .Put { path, text } => files.insert(path.clone(), text.clone())
+        .Delete(path) => { let _ = files.remove(path) }
+        .AddInput { action, source } => {
+            for a in mut graph {
+                if a.name == action { a.inputs.push(source.clone()) }
+            }
+        }
+    }
+}
+
+/// Build with the engine and report what it did, as text. A fault becomes the result.
+pub fn observe_build(mut e: Engine, graph: Vec<Action>, files: Map<str, str>, mut run: Run) -> str {
+    try { show_outcome(e.build_all(graph, files, mut run)?) } catch { f => show_fault(f) }
+}
+
+pub fn observe_clean(graph: Vec<Action>, files: Map<str, str>) -> str {
+    try { show_outcome(clean(graph, files, "F")?) } catch { f => show_fault(f) }
+}
+
+/// Which variant of the matrix to run.
+@derive(Copy)
+pub struct Setup {
+    /// Swap the two independent actions.
+    pub reverse: bool = false
+    /// Leave on. Off exists to show that the matrix notices an evaluator that does not prune.
+    pub cutoff: bool = true
+}
+
+/// Run the whole matrix for one action order.
+pub fn matrix(setup: Setup) -> Vec<Row> {
+    let reverse = setup.reverse
+    let order = if reverse { "R,L,F" } else { "L,R,F" }
+    let rows: Vec<Row> = []
+
+    let warm = Engine.new()
+    warm.cutoff = setup.cutoff
+    let cold_run = Run.new()
+    let cold = observe_build(mut warm, graph(reverse), fixture(), mut cold_run)
+    let cold_clean = observe_clean(graph(reverse), fixture())
+    let cold_ok = sorted(cold_run.executed) == "F,L,R" && cold == "AB/CD" && cold == cold_clean
+    rows.push(Row {
+        order: order.clone(), change: "Cold build", expected_runs: "F,L,R"
+        executed: in_order(cold_run.executed), visited: in_order(cold_run.visited)
+        result: cold, clean: cold_clean
+        ok: cold_ok
+    })
+
+    for c in cases() {
+        let e = warm.clone()
+        let g = graph(reverse)
+        let files = fixture()
+        apply(c.edit, mut g, mut files)
+        let run = Run.new()
+        let got = observe_build(mut e, g, files, mut run)
+        let want_clean = observe_clean(g, files)
+        let expected = sorted(c.runs)
+        let ok = sorted(run.executed) == expected && got == c.result && got == want_clean
+        rows.push(Row {
+            order: order.clone(), change: c.change.clone(), expected_runs: expected
+            executed: in_order(run.executed), visited: in_order(run.visited)
+            result: got, clean: want_clean
+            ok
+        })
+    }
+    rows
+}

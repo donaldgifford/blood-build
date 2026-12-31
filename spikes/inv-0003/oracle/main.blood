@@ -1,0 +1,22 @@
+namespace oracle
+
+priv fn line(r: Row) -> str {
+    let verdict = if r.ok { "ok" } else { "MISMATCH" }
+    "${r.order}\t${r.change}\t${r.expected_runs}\t${r.executed}\t${r.visited}\t${r.result}\t${r.clean}\t$verdict\n"
+}
+
+/// Print the per-edit action trace as tab-separated rows. Exit 1 if any row mismatches.
+pub fn main() -> u8 {
+    let out = "order\tchange\texpected_runs\texecuted\tvisited\tresult\tclean\tverdict\n"
+    let bad = false
+    for reverse in [false, true] {
+        for r in matrix(reverse: reverse) {
+            if !r.ok { bad = true }
+            out.push(line(r))
+        }
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out(out) ?? { return 2 }
+    }
+    if bad { 1 } else { 0 }
+}

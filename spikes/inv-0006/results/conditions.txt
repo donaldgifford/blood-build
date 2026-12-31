@@ -1,0 +1,11 @@
+cpus	16
+worker counts	1 2 4 16
+trials	5
+work rounds	2000
+ten million budget kB	8388608
+generator	faa11f1868c583cce5618d2fe2592e05b8fd562c57711b93d8b8989bf8346453
+seed	none: the family and the node count fix the graph
+kernel	Linux 6.18.68
+cpu	Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz
+governor	powersave
+memory kB	32660664

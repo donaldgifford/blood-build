@@ -1,0 +1,166 @@
+/// The fixture graph and one build over the store.
+namespace pstore
+
+pub enum In {
+    File(str)
+    Out(str)
+}
+
+pub struct Action {
+    pub name: str
+    pub inputs: Vec<In>
+    pub sep: str
+    /// Copy the single file input in chunks instead of joining text.
+    pub copy: bool = false
+}
+
+/// L, R and F from INV-0003, plus G, which copies a large file.
+pub fn graph() -> Vec<Action> {
+    [
+        Action { name: "L", inputs: [.File("a"), .File("b")], sep: "" }
+        Action { name: "R", inputs: [.File("c"), .File("d")], sep: "" }
+        Action { name: "F", inputs: [.Out("L"), .Out("R")], sep: "/" }
+        Action { name: "G", inputs: [.File("big.bin")], sep: "", copy: true }
+    ]
+}
+
+pub struct Report {
+    pub executed: Vec<str>
+    pub hits: Vec<str>
+    pub restored: Vec<str>
+    pub rejected: Vec<str>
+    pub conflicts: Vec<str>
+    pub keys: Vec<str>
+    pub outs: Map<str, str>
+}
+
+pub fn Report.new() -> Report {
+    Report { executed: [], hits: [], restored: [], rejected: [], conflicts: [], keys: [], outs: [] }
+}
+
+pub enum BuildFault {
+    Missing(str)
+    Io(str)
+}
+
+priv fn io(e: std.sys.IoError) -> BuildFault { .Io(std.text.show(e)) }
+
+pub fn normalize(text: str) -> str {
+    let end = text.find("#") ?? text.len()
+    text[0..end].trim()
+}
+
+/// The key of an action: its definition and the digest of each input. Paths are relative
+/// to the workspace, so the key does not change when the workspace moves.
+priv fn key_of(a: Action, digests: Vec<str>) -> str {
+    let s = "pstore.action.v1\n${a.name}\n${a.sep}\n${a.copy}\n"
+    for i in 0..a.inputs.len() {
+        match a.inputs[i] {
+            .File(path) => s.push("file:$path=${digests[i]}\n")
+            .Out(dep) => s.push("out:$dep=${digests[i]}\n")
+        }
+    }
+    hash_bytes(std.bytes.of_str(s))
+}
+
+priv fn body_of(d: Dirs, a: Action, digests: Vec<str>) -> Body needs { std.sys.Fs, std.sys.Env } fails { BuildFault } {
+    if a.copy {
+        if a.inputs[0] is .File(path) { return .CopyOf("${d.ws}/$path") }
+    }
+    let parts: Vec<str> = []
+    for i in 0..a.inputs.len() {
+        let path = match a.inputs[i] {
+            .File(p) => "${d.ws}/$p"
+            .Out(_) => d.blob(digests[i])
+        }
+        let text = try { std.sys.Fs.read_text(path)? } catch { _ => fail BuildFault.Io("cannot read $path") }
+        parts.push(normalize(text))
+    }
+    let out = std.text.join(parts, a.sep)
+    // A stand-in for an action that is not deterministic.
+    out.push(std.sys.Env.var("PSTORE_SALT") ?? "")
+    .Bytes(std.bytes.of_str(out))
+}
+
+priv fn build_one(d: Dirs, a: Action, mut rep: Report) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { BuildFault } {
+    let digests: Vec<str> = []
+    for input in a.inputs {
+        match input {
+            .File(path) => {
+                let full = "${d.ws}/$path"
+                if !(std.sys.Fs.exists(full) ?? false) { fail BuildFault.Missing(path.clone()) }
+                digests.push(try { hash_file(full)? } catch { e => fail io(e) })
+            }
+            .Out(dep) => digests.push(rep.outs.get(dep) ?? "")
+        }
+    }
+    let key = key_of(a, digests)
+    rep.keys.push("${a.name}=$key")
+
+    let digest = ""
+    if read_manifest(d, key) is .Some(named) {
+        if blob_ok(d, named) {
+            digest = named
+            rep.hits.push(a.name.clone())
+        } else {
+            rep.rejected.push(a.name.clone())
+        }
+    }
+    if digest == "" {
+        let body = body_of(d, a, digests)?
+        rep.executed.push(a.name.clone())
+        let made = try { install(d, a.name, body)? } catch { e => fail io(e) }
+        digest = match try { commit(d, a.name, key, made)? } catch { e => fail io(e) } {
+            .Written => made
+            .Conflict(kept) => {
+                rep.conflicts.push("${a.name}:kept=$kept:ours=$made")
+                kept
+            }
+        }
+    }
+    if try { materialize(d, a.name, digest)? } catch { e => fail io(e) } {
+        rep.restored.push(a.name.clone())
+    }
+    rep.outs.insert(a.name.clone(), digest)
+}
+
+pub fn build(d: Dirs, mut rep: Report) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { BuildFault } {
+    try { d.prepare()? } catch { e => fail io(e) }
+    for a in graph() { build_one(d, a, mut rep)? }
+}
+
+@derive(Copy)
+pub struct Reclaimed {
+    pub temporaries: u64
+    pub blobs: u64
+    pub manifests: u64
+}
+
+/// Remove temporary files, manifests that do not name an intact blob, and blobs that no
+/// manifest names. With `evict` every blob goes.
+pub fn collect(d: Dirs, evict: bool) -> Reclaimed needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Reclaimed { temporaries: 0, blobs: 0, manifests: 0 }
+    for dir in ["${d.cas}/tmp", "${d.meta}/tmp"] {
+        for e in std.sys.Fs.list(dir) ?? [] {
+            std.sys.Fs.remove("$dir/${e.name}")?
+            out.temporaries += 1
+        }
+    }
+    let live: Set<str> = []
+    for e in std.sys.Fs.list("${d.meta}/ac") ?? [] {
+        let named = read_manifest(d, e.name) ?? ""
+        if !evict && named != "" && blob_ok(d, named) {
+            let _ = live.insert(named)
+        } else {
+            std.sys.Fs.remove(d.manifest(e.name))?
+            out.manifests += 1
+        }
+    }
+    for e in std.sys.Fs.list("${d.cas}/blobs") ?? [] {
+        if !live.contains(e.name) {
+            std.sys.Fs.remove(d.blob(e.name))?
+            out.blobs += 1
+        }
+    }
+    out
+}

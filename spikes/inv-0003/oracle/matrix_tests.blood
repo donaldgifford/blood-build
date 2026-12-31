@@ -1,0 +1,155 @@
+namespace oracle
+
+priv fn all_ok(rows: Vec<Row>) -> bool {
+    for r in rows {
+        if !r.ok { return false }
+    }
+    true
+}
+
+priv fn row(rows: Vec<Row>, change: str) -> Row {
+    for r in rows {
+        if r.change == change { return r.clone() }
+    }
+    Row { order: "", change: "", expected_runs: "", executed: "", visited: "", result: "", clean: "", ok: false }
+}
+
+test "normalize strips a comment and trims" {
+    assert normalize("A\n") == "A"
+    assert normalize("  A#comment\n") == "A"
+    assert normalize("#only\n") == ""
+}
+
+test "every row of the matrix matches in graph order L, R, F" {
+    let rows = matrix(reverse: false)
+    assert rows.len() == 7
+    assert all_ok(rows)
+}
+
+test "every row of the matrix matches with the independent actions reversed" {
+    let rows = matrix(reverse: true)
+    assert rows.len() == 7
+    assert all_ok(rows)
+    assert row(rows, "Cold build").executed == "R,L,F"
+}
+
+test "a comment edit runs L and prunes F" {
+    let r = row(matrix(reverse: false), "Replace a with A#comment")
+    assert r.executed == "L"
+    assert r.visited == "L,R,F"
+    assert r.result == "AB/CD"
+}
+
+test "a repeat build visits every node and runs none" {
+    let r = row(matrix(reverse: false), "Repeat or touch a")
+    assert r.executed == "none"
+    assert r.visited == "L,R,F"
+}
+
+test "a missing input fails F without running any body" {
+    let r = row(matrix(reverse: false), "Delete b")
+    assert r.executed == "none"
+    assert r.result == "missing input b"
+    assert r.clean == "missing input b"
+}
+
+test "a cycle is rejected with its path" {
+    let r = row(matrix(reverse: false), "Add an edge from F back into L")
+    assert r.result == "cycle F > L > F"
+    assert r.clean == "cycle F > L > F"
+}
+
+// Negative control: the matrix must notice an evaluator that does not prune.
+test "without cutoff the comment edit also runs F, and the matrix reports it" {
+    let rows = matrix(cutoff: false)
+    let r = row(rows, "Replace a with A#comment")
+    assert r.executed == "L,F"
+    assert !r.ok
+    assert !all_ok(rows)
+}
+
+priv fn switched_graph() -> Vec<Action> {
+    let g = graph(false)
+    for a in mut g {
+        if a.name == "L" { a.switch = .Some(Switch { config: "cfg", slot: 1 }) }
+    }
+    g
+}
+
+priv fn reads_of(e: Engine, name: str) -> Vec<Read> {
+    if e.memos.get_view(name) is .Some(m) { return m.reads.clone() }
+    []
+}
+
+test "the absent configuration file is recorded as a read" {
+    let e = Engine.new()
+    let run = Run.new()
+    assert observe_build(mut e, switched_graph(), fixture(), mut run) == "AB/CD"
+    let reads = reads_of(e, "L")
+    assert reads.len() == 3
+    assert reads[0] == Read { source: .File("cfg"), seen: .Absent }
+}
+
+test "creating the configuration switches L from b to d and drops the old edge" {
+    let g = switched_graph()
+    let e = Engine.new()
+    let first = Run.new()
+    let files = fixture()
+    assert observe_build(mut e, g, files, mut first) == "AB/CD"
+
+    files.insert("cfg", "d\n")
+    let second = Run.new()
+    assert observe_build(mut e, g, files, mut second) == "AD/CD"
+    assert second.executed == ["L", "F"]
+    assert observe_clean(g, files) == "AD/CD"
+    let reads = reads_of(e, "L")
+    assert !reads.contains(Read { source: .File("b"), seen: .Present("B\n") })
+    assert reads.contains(Read { source: .File("d"), seen: .Present("D\n") })
+
+    // b is no longer an input of L, so changing it runs nothing.
+    files.insert("b", "Z\n")
+    let third = Run.new()
+    assert observe_build(mut e, g, files, mut third) == "AD/CD"
+    assert third.executed.len() == 0
+    assert observe_clean(g, files) == "AD/CD"
+
+    // d is an input of both L and R now.
+    files.insert("d", "Q\n")
+    let fourth = Run.new()
+    assert observe_build(mut e, g, files, mut fourth) == "AQ/CQ"
+    assert fourth.executed == ["L", "R", "F"]
+    assert observe_clean(g, files) == "AQ/CQ"
+}
+
+test "deleting the configuration revalidates L and switches it back" {
+    let g = switched_graph()
+    let e = Engine.new()
+    let files = fixture()
+    files.insert("cfg", "d\n")
+    let first = Run.new()
+    assert observe_build(mut e, g, files, mut first) == "AD/CD"
+
+    let _ = files.remove("cfg")
+    let second = Run.new()
+    assert observe_build(mut e, g, files, mut second) == "AB/CD"
+    assert second.executed == ["L", "F"]
+    assert observe_clean(g, files) == "AB/CD"
+}
+
+test "restoring a deleted input rebuilds from the recorded absence" {
+    let g = graph(false)
+    let e = Engine.new()
+    let files = fixture()
+    let first = Run.new()
+    assert observe_build(mut e, g, files, mut first) == "AB/CD"
+
+    let _ = files.remove("b")
+    let second = Run.new()
+    assert observe_build(mut e, g, files, mut second) == "missing input b"
+    assert second.executed.len() == 0
+
+    files.insert("b", "B\n")
+    let third = Run.new()
+    assert observe_build(mut e, g, files, mut third) == "AB/CD"
+    assert third.executed == ["L", "F"]
+}

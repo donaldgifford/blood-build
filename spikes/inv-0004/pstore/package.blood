@@ -1,0 +1,8 @@
+/// The persistent store for INV-0004: the three-action fixture with a content-addressed
+/// blob directory, a manifest per action key, and fault injection at publication boundaries.
+Package {
+    name: "pstore"
+    src: "."
+    entry: "pstore.main"
+    caps: [.Stdio, .Fs, .Env, .Process, .Clock]
+}

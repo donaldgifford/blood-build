@@ -1,0 +1,15 @@
+order	change	expected_runs	executed	visited	result	clean	verdict
+L,R,F	Cold build	F,L,R	L,R,F	L,R,F	AB/CD	AB/CD	ok
+L,R,F	Repeat or touch a	none	none	L,R,F	AB/CD	AB/CD	ok
+L,R,F	Replace a with X	F,L	L,F	L,R,F	XB/CD	XB/CD	ok
+L,R,F	Replace c with Y	F,R	R,F	L,R,F	AB/YD	AB/YD	ok
+L,R,F	Replace a with A#comment	L	L	L,R,F	AB/CD	AB/CD	ok
+L,R,F	Delete b	none	none	L,R,F	missing input b	missing input b	ok
+L,R,F	Add an edge from F back into L	none	none	L,F	cycle F > L > F	cycle F > L > F	ok
+R,L,F	Cold build	F,L,R	R,L,F	R,L,F	AB/CD	AB/CD	ok
+R,L,F	Repeat or touch a	none	none	R,L,F	AB/CD	AB/CD	ok
+R,L,F	Replace a with X	F,L	L,F	R,L,F	XB/CD	XB/CD	ok
+R,L,F	Replace c with Y	F,R	R,F	R,L,F	AB/YD	AB/YD	ok
+R,L,F	Replace a with A#comment	L	L	R,L,F	AB/CD	AB/CD	ok
+R,L,F	Delete b	none	none	R,L,F	missing input b	missing input b	ok
+R,L,F	Add an edge from F back into L	none	none	R,L,F	cycle F > L > F	cycle F > L > F	ok

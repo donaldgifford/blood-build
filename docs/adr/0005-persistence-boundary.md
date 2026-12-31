@@ -47,7 +47,7 @@ Separate disposable graph records, action manifests and immutable blobs. Select 
 
 ### Supporting Data
 
-None yet. [INV-0004](../investigation/0004-recover-a-persistent-build-after-interruption.md) has not been run.
+[INV-0004](../investigation/0004-recover-a-persistent-build-after-interruption.md) passed on 2026-12-30. A local store of blob files and manifest files recovered with no stale hit after a kill at each of six publication points on each of four actions, with and without its metadata directory. store_v2 was not tried, and power loss was not tested. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

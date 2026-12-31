@@ -1,0 +1,6 @@
+date: 2026-12-30T19:16:13Z
+host: Linux 6.18.68 x86_64 GNU/Linux
+upstream: 7be318d35b54b3aa3c11fc0e2386181ccc1b8014
+seed: v0.0.28 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+seed version: blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)
+clang: clang version 21.1.8

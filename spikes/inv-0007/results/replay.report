@@ -1,0 +1,7 @@
+action	//:written	FileWrite	unsupported	mnemonic FileWrite is not in the supported set (Genrule)	c8c4e90431721b1ad78010cbd03673ee537c2b7f993b43607541448bdc1d1069
+action	//:tagged	Genrule	unsupported	execution requirement no-cache is not supported	5b150828857f07335107917f855278d3bdfdd1ec6fa021044bce97d69986e54e
+action	//:hello	Genrule	executed		6e785eea43179cd69c694a5f86d7de5aa3ad704638a56f4dd0310c6db72d6afe
+output	bazel-out/k8-fastbuild/bin/hello.txt	8e4c7c1b99dbfd50e7a95185fead5ee1448fa904a2fdd778eaf5f2dbfd629a99
+action	//:shout	Genrule	executed		a8c668b10dfde2d8c975bb1b793d65101e12908bcd7649e02d38150d078e371e
+output	bazel-out/k8-fastbuild/bin/shout.txt	02b311e40a171fde5a76feef7afa29768d0068867cb0672d17a24b7071070913
+counts	actions=4	executed=2	hits=0	unsupported=2	failed=0

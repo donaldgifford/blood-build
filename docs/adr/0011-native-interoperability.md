@@ -47,7 +47,7 @@ Prefer tested standard library calls. Isolate any required native bindings in pl
 
 ### Supporting Data
 
-None yet. [INV-0005](../investigation/0005-run-and-cancel-native-tools.md) has not been run.
+[INV-0005](../investigation/0005-run-and-cancel-native-tools.md) passed on 2026-12-30. A runner written against `std.sys` alone, with no FFI binding, reproduced a C compile and link byte for byte, preserved exit status, handled 8 MiB on each stream at once, and killed a cancelled job's process group. Two gaps were recorded: a job that exits zero can leave a child running, and `Output` captures text, not bytes. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

@@ -1,0 +1,12 @@
+step	expected	observed	verdict
+Bazel reference build	hello.txt holds hello	bazel 9.2.0, 4 actions exported	ok
+Replay into an empty store	2 executed, 2 unsupported, outputs identical	executed=2 hits=0 unsupported=2 failed=0	ok
+Unsupported actions	each named with its label, mnemonic, key and reason; no output	//:written: mnemonic FileWrite is not in the supported set (Genrule); //:tagged: execution requirement no-cache is not supported; 	ok
+Repeat after restart, store kept	0 executed, 2 hits, outputs identical	executed=0 hits=2 unsupported=2 failed=0	ok
+Repeat with an empty store	2 executed, same digests, outputs identical	executed=2 hits=0 unsupported=2 failed=0	ok
+Replay with the shell at another path	2 executed, outputs identical	executed=2 hits=0 unsupported=2 failed=0	ok
+Remove the shell, fresh store	explicit failure, no output	exit 3; cannot start: TRIAL/tools/bash: No such file or directory	ok
+Remove the shell, warm store	recorded, not required	exit 0; executed=0 hits=2 unsupported=2 failed=0	ok
+Withhold the supplemental inputs	every action refused, the input named	executed=0 hits=0 unsupported=4 failed=0	ok
+An export that is not JSON	exit 2	exit 2; the export is not JSON	ok
+Control: overwrite a replayed output	the comparison reports it	hello.txt differs from the Bazel output	ok

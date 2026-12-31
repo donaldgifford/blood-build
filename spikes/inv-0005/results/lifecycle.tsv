@@ -1,0 +1,18 @@
+fixture	expected	observed	verdict
+Reference build with cc	hello on stdout	hello	ok
+Compile through the runner	ok, hello.o only	ok, hello.o 	ok
+Link through the runner	ok, hello prints hello	ok, hello	ok
+Compare with the reference	recorded, not required	hello.o identical, hello identical	ok
+Filename containing spaces	ok, file contents on stdout	ok, spaced	ok
+Large concurrent stdout and stderr	ok, 8388608 bytes on each, not mixed	ok, 8388608 and 8388608	ok
+Fail with exit 7	exit 7, output kept	exit 7, runner exit 7	ok
+Return zero without an output	rejected: missing-output out.txt	missing-output out.txt, runner exit 125	ok
+Write an undeclared file	only wanted.txt is promoted	ok, wanted.txt 	ok
+Die from a signal	signal 15	signal 15, runner exit 143	ok
+Run a program that does not exist	spawn-error	spawn-error no-such-program-bb: No such file or directory	ok
+Cancel a job with a sleeping child	cancelled, no survivors, staging removed, nothing promoted	cancelled, 1 child before, 0 in group after, staging removed	ok
+Control: kill the parent alone	the sleeping child survives	1 survivor	ok
+Unlisted environment sentinel	absent; only listed variables present	BB_LISTED PATH 	ok
+Control: list the sentinel	present	1 line	ok
+Exit zero and leave a child holding the pipes	recorded, not required	ok after 0.1 s for a 3 s child, 1 child left running	ok
+Write bytes that are not UTF-8	recorded, not required	ok, 8 bytes reported for 4 written	ok

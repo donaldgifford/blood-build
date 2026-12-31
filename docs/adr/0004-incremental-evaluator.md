@@ -47,7 +47,7 @@ Keep the observation interface generic. Evaluate upstream reuse against an indep
 
 ### Supporting Data
 
-None yet. [INV-0003](../investigation/0003-build-the-three-action-oracle.md) has not been run.
+[INV-0003](../investigation/0003-build-the-three-action-oracle.md) passed on 2026-12-30. An independent in-memory evaluator with a counting executor passes the whole edit matrix in both action orders and agrees with a clean evaluation on every row. It tracks negative reads and replaces obsolete edges. Upstream reuse has not yet been measured against it. No reviewer or decision date is recorded yet.
 
 <!--docz:decision:end-->
 

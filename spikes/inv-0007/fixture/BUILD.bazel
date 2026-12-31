@@ -1,0 +1,30 @@
+load(":defs.bzl", "written")
+
+# The fixture from INV-0007.
+genrule(
+    name = "hello",
+    outs = ["hello.txt"],
+    cmd = "echo hello > $@",
+)
+
+# A second action that reads the first one's output. It uses shell builtins only.
+genrule(
+    name = "shout",
+    srcs = [":hello"],
+    outs = ["shout.txt"],
+    cmd = "read -r line < $<; echo \"$${line}!\" > $@",
+)
+
+# Deliberately unsupported: an execution requirement.
+genrule(
+    name = "tagged",
+    outs = ["tagged.txt"],
+    cmd = "echo tagged > $@",
+    tags = ["no-cache"],
+)
+
+# Deliberately unsupported: an action with no spawn.
+written(
+    name = "written",
+    content = "written\n",
+)

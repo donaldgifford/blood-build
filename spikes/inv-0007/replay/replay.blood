@@ -1,0 +1,183 @@
+/// Replay imported actions in fresh execution roots, through the INV-0005 runner, with
+/// outputs kept in the INV-0004 store.
+namespace replay
+
+pub struct Paths {
+    /// The supplied input closure, laid out as the execution root expects it.
+    pub inputs: str
+    /// The store, staging directories and promoted outputs.
+    pub state: str
+    /// Where replayed outputs are materialized.
+    pub out: str
+}
+
+pub struct Totals {
+    pub executed: u64 = 0
+    pub hits: u64 = 0
+    pub unsupported: u64 = 0
+    pub failed: u64 = 0
+    pub lines: str = ""
+}
+
+priv const SUPPORTED: str = "Genrule"
+
+/// Why an action cannot be replayed, apart from its inputs. Empty when it can.
+priv fn refusal(a: Action) -> str {
+    if a.mnemonic != SUPPORTED { return "mnemonic ${a.mnemonic} is not in the supported set ($SUPPORTED)" }
+    if a.requirements.len() > 0 { return "execution requirement ${a.requirements[0]} is not supported" }
+    if a.argv.len() == 0 { return "the export holds no arguments" }
+    if a.outputs.len() == 0 { return "the action declares no outputs" }
+    ""
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn make_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = std.path.parent(path) ?? ""
+    if parent != "" { std.sys.Fs.make_dir_all(parent)? }
+}
+
+priv fn key_of(a: Action, digests: Vec<str>) -> str {
+    let s = "replay.action.v1\n"
+    for x in a.argv { s.push("arg:$x\n") }
+    for x in a.env { s.push("env:$x\n") }
+    for i in 0..a.inputs.len() { s.push("in:${a.inputs[i]}=${digests[i]}\n") }
+    for x in a.outputs { s.push("out:$x\n") }
+    pstore.hash_bytes(std.bytes.of_str(s))
+}
+
+priv fn output_key(key: str, output: str) -> str { pstore.hash_bytes(std.bytes.of_str("$key\n$output")) }
+
+priv fn materialize(d: pstore.Dirs, p: Paths, output: str, digest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${p.out}/$output"
+    make_parent(path)?
+    let _ = std.sys.Fs.copy_file(d.blob(digest), "$path.tmp")?
+    std.sys.Fs.rename("$path.tmp", path)?
+}
+
+priv fn show(s: runner.Status) -> str {
+    match s {
+        .Ok => "ok"
+        .Exit(c) => "exit $c"
+        .Signal(n) => "signal $n"
+        .Cancelled => "cancelled"
+        .MissingOutput(path) => "missing output $path"
+        .SpawnError(what) => "cannot start: $what"
+    }
+}
+
+/// Run one action in a new execution root that holds its declared inputs and nothing
+/// else. Returns the reason it failed, or empty.
+priv fn execute(d: pstore.Dirs, p: Paths, a: Action, n: u64, sources: Vec<str>, key: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let stage = "${p.state}/stage/$n"
+    let dest = "${p.state}/promoted/$n"
+    if exists(stage) { std.sys.Fs.remove_tree(stage)? }
+    if exists(dest) { std.sys.Fs.remove_tree(dest)? }
+    std.sys.Fs.make_dir_all(stage)?
+    std.sys.Fs.make_dir_all(dest)?
+    for i in 0..a.inputs.len() {
+        let to = "$stage/${a.inputs[i]}"
+        make_parent(to)?
+        let _ = std.sys.Fs.copy_file(sources[i], to)?
+    }
+    for output in a.outputs {
+        make_parent("$stage/$output")?
+        make_parent("$dest/$output")?
+    }
+    let rep = runner.run(runner.Job {
+        argv: a.argv.clone(), stage, dest: dest.clone(), outputs: a.outputs.clone(), env: a.env.clone()
+        cancel_file: "", stdout_to: "", stderr_to: ""
+    })
+    if !(rep.status is .Ok) { return show(rep.status) }
+    for output in a.outputs {
+        let digest = pstore.install(d, "a$n", pstore.Body.CopyOf("$dest/$output"))?
+        let _ = pstore.commit(d, "a$n", output_key(key, output), digest)?
+    }
+    ""
+}
+
+/// Import and replay every action. An action waits until the actions that make its
+/// inputs have run.
+pub fn replay(actions: Vec<Action>, p: Paths) -> Totals needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let d = pstore.Dirs { ws: "${p.state}/ws", meta: "${p.state}/meta", cas: "${p.state}/cas" }
+    d.prepare()?
+    let t = Totals {}
+    let made: Set<str> = []
+    let produced: Set<str> = []
+    let pending: Vec<u64> = []
+    for n in 0..actions.len() {
+        let why = refusal(actions[n])
+        if why != "" {
+            t.unsupported += 1
+            t.lines.push("action\t${actions[n].label}\t${actions[n].mnemonic}\tunsupported\t$why\t${actions[n].key}\n")
+        } else {
+            pending.push(n)
+            for o in actions[n].outputs { let _ = produced.insert(o.clone()) }
+        }
+    }
+    let progress = true
+    while progress && pending.len() > 0 {
+        progress = false
+        let later: Vec<u64> = []
+        for n in pending {
+            let a = actions[n].clone()
+            let sources: Vec<str> = []
+            let digests: Vec<str> = []
+            let waiting = false
+            let unknown = ""
+            for input in a.inputs {
+                let from = if made.contains(input) { "${p.out}/$input" } else { "${p.inputs}/$input" }
+                if !made.contains(input) && produced.contains(input) {
+                    waiting = true
+                } else if !exists(from) {
+                    unknown = input.clone()
+                } else {
+                    digests.push(pstore.hash_file(from)?)
+                    sources.push(from)
+                }
+            }
+            if unknown != "" {
+                progress = true
+                t.unsupported += 1
+                t.lines.push("action\t${a.label}\t${a.mnemonic}\tunsupported\tinput $unknown is not in the supplied closure\t${a.key}\n")
+                continue
+            }
+            if waiting {
+                later.push(n)
+                continue
+            }
+            progress = true
+            let key = key_of(a, digests)
+            let found: Vec<str> = []
+            for output in a.outputs {
+                let named = pstore.read_manifest(d, output_key(key, output)) ?? ""
+                if named != "" && pstore.blob_ok(d, named) { found.push(named) }
+            }
+            let outcome = "hit"
+            if found.len() != a.outputs.len() {
+                let why = execute(d, p, a, n, sources, key)?
+                if why != "" {
+                    t.failed += 1
+                    t.lines.push("action\t${a.label}\t${a.mnemonic}\tfailed\t$why\t${a.key}\n")
+                    continue
+                }
+                outcome = "executed"
+                found = []
+                for output in a.outputs { found.push(pstore.read_manifest(d, output_key(key, output)) ?? "") }
+            }
+            if outcome == "hit" { t.hits += 1 } else { t.executed += 1 }
+            t.lines.push("action\t${a.label}\t${a.mnemonic}\t$outcome\t\t${a.key}\n")
+            for i in 0..a.outputs.len() {
+                materialize(d, p, a.outputs[i], found[i])?
+                let _ = made.insert(a.outputs[i].clone())
+                t.lines.push("output\t${a.outputs[i]}\t${found[i]}\n")
+            }
+        }
+        pending = later
+    }
+    for n in pending {
+        t.unsupported += 1
+        t.lines.push("action\t${actions[n].label}\t${actions[n].mnemonic}\tunsupported\tan input comes from an action that was not replayed\t${actions[n].key}\n")
+    }
+    t
+}

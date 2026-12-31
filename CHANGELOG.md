@@ -20,6 +20,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - Describe the project in README and add CLAUDE.md
 - Record the phase zero spike results
 - Point CLAUDE.md at the spike runners
+- Publish the M0 hosts, exclusions and recipe
+- *(impl)* Plan M1, the local engine
+- *(impl)* Gate macOS on a hosted runner
 
 ### Miscellaneous Tasks
 

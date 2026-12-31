@@ -7,9 +7,9 @@ A native, polyglot build engine written in Blood. The repository is at the propo
 - **What we are building and why:** RFC-0001 in `docs/rfc/`.
 - **Decisions:** `docs/adr/`. All twelve are Proposed.
 - **How each part should work:** `docs/design/`. DESIGN-0006 holds the proposed source layout. DESIGN-0007 is the benchmark protocol.
-- **What to do next, and in what order:** IMPL-0001 (phase zero experiments) and IMPL-0002 (milestones M0 to M6) in `docs/impl/`.
+- **What to do next, and in what order:** IMPL-0003 (M1, the local engine, a draft) in `docs/impl/`. IMPL-0002 holds the milestones M0 to M6. M0 is complete. IMPL-0001 (phase zero experiments) is complete.
 - **Experiments and research:** `docs/investigation/`. INV-0001 to INV-0007 are the feasibility spikes. INV-0008 is the upstream source review.
-- **Spike runners and evidence:** `spikes/inv-000N/run.sh`, one per feasibility spike, with small results in `spikes/inv-000N/results/`. Each works outside the repository and prints `RESULT INV-000N PASS`, `FAIL` or `BLOCKED`. Set `SPIKE_WORK` to a scratch directory to reuse the upstream checkout and seed between runs. They need Clang 16 or newer on PATH.
+- **Spike runners and evidence:** `spikes/README.md` has the reproduction recipe, supported hosts and known exclusions. `spikes/inv-000N/run.sh`, one per feasibility spike, with small results in `spikes/inv-000N/results/`. Each works outside the repository and prints `RESULT INV-000N PASS`, `FAIL` or `BLOCKED`. Set `SPIKE_WORK` to a scratch directory to reuse the upstream checkout and seed between runs. They need Clang 16 or newer on PATH.
 - **Everything, in reading order:** `docs/README.md`.
 - **Write Blood (FFI shapes, owners, fake services):** the `blood-patterns` skill from the `blood-development` plugin.
 - **Blood style, naming, visibility, version differences:** the `blood-reference` skill. It fetches upstream docs into `docs/blood/VERSION/`, which git ignores.

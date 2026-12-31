@@ -1,7 +1,7 @@
 ---
 id: IMPL-0002
 title: "Milestones and release gates"
-status: Draft
+status: In Progress
 author: Donald Gifford
 created: 2026-12-30
 ---
@@ -93,8 +93,8 @@ User-visible demonstration: Rebuild Blood and evaluate an independent core consu
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Rebuild Blood and evaluate an independent core consumer
-- [ ] Publish supported hosts, known exclusions, a clean reproduction recipe and benchmark conditions
+- [x] Rebuild Blood and evaluate an independent core consumer
+- [x] Publish supported hosts, known exclusions, a clean reproduction recipe and benchmark conditions: [spikes/README.md](../../spikes/README.md)
 
 <!--docz:tasks:end-->
 
@@ -116,7 +116,7 @@ User-visible demonstration: Build a generator, C object and executable from a ma
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Build a generator, C object and executable from a manifest
+- [ ] Build a generator, C object and executable from a manifest. Planned in [IMPL-0003](0003-m1-local-engine.md)
 - [ ] Publish supported hosts, known exclusions, a clean reproduction recipe and benchmark conditions
 
 <!--docz:tasks:end-->

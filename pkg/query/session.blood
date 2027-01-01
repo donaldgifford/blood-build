@@ -35,8 +35,12 @@ pub enum Ran {
 pub enum Step {
     /// Report what this file is now with `Session.file`, then ask again.
     Observe(str)
-    /// Run this action with these reads, report with `Session.ran`, then ask again.
+    /// Run this action with these reads and report with `Session.ran`. The caller may ask
+    /// again before it reports: the session then offers other work that does not need
+    /// this action's output.
     Run { name: str, reads: Vec<Read> }
+    /// Nothing more can start until an action that is running is reported.
+    Wait
     /// Every target has an outcome.
     Done
 }
@@ -57,13 +61,15 @@ pub struct Session {
     priv stack: Vec<str>
     priv files: Map<str, FileNow>
     priv done: Map<str, Outcome>
-    priv pending: Option<Pending>
+    /// Actions handed out with `Step.Run` and not yet reported.
+    priv running: Map<str, Pending>
+    priv looked: Set<str>
 }
 
 /// A build of `targets`, in that order. Each file is observed at most once, so the whole
 /// build sees one view of its inputs.
 pub fn Session.new(targets: Vec<str>) -> Session {
-    Session { executed: [], visited: [], targets: targets.clone(), stack: [], files: [], done: [], pending: .None }
+    Session { executed: [], visited: [], targets: targets.clone(), stack: [], files: [], done: [], running: [], looked: [] }
 }
 
 pub fn Session.file(mut s: Session, path: str, move now: FileNow) {
@@ -74,17 +80,22 @@ pub fn Session.outcome(s: Session, name: str) -> Option<Outcome> {
     s.done.lookup(name)
 }
 
+/// How many actions are running: handed out and not yet reported.
+pub fn Session.in_flight(s: Session) -> u64 { s.running.len() }
+
 priv fn Session.finish(mut s: Session, name: str, move outcome: Outcome) {
     s.done.insert(name.clone(), outcome)
-    let _ = s.stack.pop() ?? ""
-    s.pending = .None
 }
 
-/// Record the result of the action the last `Step.Run` named. A success becomes the
-/// action's memo. A failure leaves the last good memo in place.
+priv fn Session.enter(mut s: Session, name: str) {
+    s.stack.push(name.clone())
+    if s.looked.insert(name.clone()) { s.visited.push(name.clone()) }
+}
+
+/// Record the result of an action a `Step.Run` named. A success becomes the action's
+/// memo. A failure leaves the last good memo in place.
 pub fn Session.ran(mut s: Session, mut e: Engine, name: str, result: Ran) {
-    let .Some(p) = s.pending.clone() else { return }
-    if p.name != name { return }
+    let .Some(p) = s.running.remove(name) else { return }
     match result {
         .Built(digest) => {
             s.executed.push(name.clone())
@@ -117,12 +128,15 @@ priv enum Move {
     Ask(Step)
     Descend(str)
     Settle(Outcome)
+    /// Every input this action still lacks is being made by an action that is running.
+    Blocked
 }
 
-priv fn Session.consider(mut s: Session, e: Engine, g: graph.Graph, name: str) -> Move fails { graph.Fault } {
+priv fn Session.consider(mut s: Session, e: Engine, g: graph.Graph, name: str, blocked: Set<str>) -> Move fails { graph.Fault } {
     let action = g.find(name)?
     let reads: Vec<Read> = []
     let target: Option<str> = .None
+    let waiting = false
     if action.switch is .Some(sw) {
         let .Some(now) = s.files.get_view(sw.config) else { return .Ask(.Observe(sw.config.clone())) }
         if now.digest is .Some(digest) {
@@ -141,6 +155,10 @@ priv fn Session.consider(mut s: Session, e: Engine, g: graph.Graph, name: str) -
             }
             .Output(dep) => {
                 let .Some(outcome) = s.done.lookup(dep) else {
+                    if s.running.contains(dep) || blocked.contains(dep) {
+                        waiting = true
+                        continue
+                    }
                     if s.stack.contains(dep) { fail graph.Fault.Cycle(graph.cycle_through(s.stack, dep)) }
                     return .Descend(dep.clone())
                 }
@@ -149,37 +167,48 @@ priv fn Session.consider(mut s: Session, e: Engine, g: graph.Graph, name: str) -
             }
         }
     }
+    if waiting { return .Blocked }
     let definition = action.definition()
     if e.memos.get_view(name) is .Some(memo) {
         if memo.definition == definition && memo.reads == reads {
             if e.cutoff || !s.producer_ran(reads) { return .Settle(.Built(memo.output.clone())) }
         }
     }
-    s.pending = .Some(Pending { name: name.clone(), definition, reads: reads.clone() })
+    s.running.insert(name.clone(), Pending { name: name.clone(), definition, reads: reads.clone() })
     .Ask(.Run { name: name.clone(), reads })
 }
 
-/// The next thing the caller must do. Asking again without answering repeats the question.
+/// The next thing the caller must do. A file question is repeated until it is answered.
+/// An action is handed out once.
 pub fn Session.next(mut s: Session, e: Engine, g: graph.Graph) -> Step fails { graph.Fault } {
+    // Actions that cannot start in this call because something they need is running.
+    let blocked: Set<str> = []
     loop {
         if s.stack.len() == 0 {
             let started = for t in s.targets.clone() {
-                if !s.done.contains(t) {
-                    s.stack.push(t.clone())
-                    s.visited.push(t.clone())
+                if !s.done.contains(t) && !s.running.contains(t) && !blocked.contains(t) {
+                    s.enter(t)
                     break true
                 }
             } else { false }
-            if !started { return .Done }
+            if !started { return if s.running.len() == 0 { .Done } else { .Wait } }
         }
         let name = s.stack[s.stack.len() - 1].clone()
-        match s.consider(e, g, name)? {
-            .Ask(step) => return step
-            .Descend(dep) => {
-                s.stack.push(dep.clone())
-                s.visited.push(dep.clone())
+        match s.consider(e, g, name, blocked)? {
+            .Ask(.Observe(path)) => return .Observe(path)
+            .Ask(step) => {
+                let _ = s.stack.pop() ?? ""
+                return step
             }
-            .Settle(outcome) => s.finish(name, outcome)
+            .Descend(dep) => s.enter(dep)
+            .Settle(outcome) => {
+                s.finish(name, outcome)
+                let _ = s.stack.pop() ?? ""
+            }
+            .Blocked => {
+                let _ = blocked.insert(name.clone())
+                let _ = s.stack.pop() ?? ""
+            }
         }
     }
 }

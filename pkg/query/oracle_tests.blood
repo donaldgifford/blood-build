@@ -82,6 +82,7 @@ priv fn build(mut e: Engine, g: graph.Graph, mut w: World) -> Built {
                     let ran = w.run(g.find(name)?, reads)
                     s.ran(mut e, name, ran)
                 }
+                .Wait => break
                 .Done => break
             }
         }
@@ -251,10 +252,64 @@ test "a stored result makes a memo without counting as a run" {
                 let _ = reads
                 s.ran(mut e, name, .Cached(digest_of("AB")))
             }
+            .Wait => break
             .Done => break
         }
     }
     assert s.executed.len() == 0
     assert s.outcome("L") == .Some(.Built(digest_of("AB")))
     assert e.memos.contains("L")
+}
+
+/// Answer file questions until the session offers something else.
+priv fn offer(mut s: Session, e: Engine, g: graph.Graph, mut w: World) -> str fails { graph.Fault } {
+    loop {
+        match s.next(e, g)? {
+            .Observe(path) => s.file(path, w.observe(path))
+            .Run { name, reads } => {
+                let _ = reads
+                return name
+            }
+            .Wait => return "wait"
+            .Done => return "done"
+        }
+    }
+}
+
+test "actions that do not need each other are handed out together" {
+    let e = Engine.new()
+    let g = fixture(false)
+    let w = world()
+    let s = Session.new(["F"])
+    assert offer(mut s, e, g, mut w)? == "L"
+    assert offer(mut s, e, g, mut w)? == "R"
+    assert s.in_flight() == 2
+    // F needs both, so nothing else can start, however often the caller asks.
+    assert offer(mut s, e, g, mut w)? == "wait"
+    assert offer(mut s, e, g, mut w)? == "wait"
+    s.ran(mut e, "R", .Built(digest_of("CD")))
+    assert offer(mut s, e, g, mut w)? == "wait"
+    s.ran(mut e, "L", .Built(digest_of("AB")))
+    assert offer(mut s, e, g, mut w)? == "F"
+    assert offer(mut s, e, g, mut w)? == "wait"
+    s.ran(mut e, "F", .Built(digest_of("AB/CD")))
+    assert offer(mut s, e, g, mut w)? == "done"
+    assert s.executed == ["R", "L", "F"]
+    assert s.visited == ["F", "L", "R"]
+}
+
+test "a failure while another action runs settles the dependent once both report" {
+    let e = Engine.new()
+    let g = fixture(false)
+    let w = world()
+    let s = Session.new(["F", "R"])
+    assert offer(mut s, e, g, mut w)? == "L"
+    assert offer(mut s, e, g, mut w)? == "R"
+    s.ran(mut e, "L", .Failed("broken"))
+    assert offer(mut s, e, g, mut w)? == "wait"
+    s.ran(mut e, "R", .Built(digest_of("CD")))
+    assert offer(mut s, e, g, mut w)? == "done"
+    assert s.outcome("F") == .Some(.Failed("broken"))
+    assert s.outcome("R") == .Some(.Built(digest_of("CD")))
+    assert !e.memos.contains("L")
 }

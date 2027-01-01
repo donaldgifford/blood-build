@@ -139,6 +139,7 @@ priv fn drive(d: Dirs, g: graph.Graph, mut rep: Report) needs { std.sys.Fs, std.
                 let ran = run_one(d, g.find(name)?, reads, mut rep)?
                 s.ran(mut e, name, ran)
             }
+            .Wait => break
             .Done => break
         }
     }

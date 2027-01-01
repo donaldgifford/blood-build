@@ -1,0 +1,219 @@
+/// The regression oracle carried over from INV-0003: the edit matrix in both action
+/// orders, the optional-configuration rows, and the cases the engine adds.
+namespace query
+
+priv fn all_ok(rows: Vec<Row>) -> bool {
+    for r in rows {
+        if !r.ok { return false }
+    }
+    true
+}
+
+priv fn row(rows: Vec<Row>, change: str) -> Row {
+    for r in rows {
+        if r.change == change { return r.clone() }
+    }
+    Row { change: "", executed: [], visited: [], result: "", clean: "", ok: false }
+}
+
+test "every row of the matrix matches in graph order L, R, F" {
+    let rows = matrix(reverse: false)
+    assert rows.len() == 7
+    assert all_ok(rows)
+}
+
+test "every row of the matrix matches with the independent actions reversed" {
+    let rows = matrix(reverse: true)
+    assert rows.len() == 7
+    assert all_ok(rows)
+    assert row(rows, "Cold build").executed == ["R", "L", "F"]
+}
+
+test "a comment edit runs L and prunes F" {
+    let r = row(matrix(reverse: false), "Replace a with A#comment")
+    assert r.executed == ["L"]
+    assert r.visited == ["L", "R", "F"]
+    assert r.result == "AB/CD"
+}
+
+test "a repeat build visits every node and runs none" {
+    let r = row(matrix(reverse: false), "Repeat or touch a")
+    assert r.executed.len() == 0
+    assert r.visited == ["L", "R", "F"]
+}
+
+test "a missing input fails F without running any body" {
+    let r = row(matrix(reverse: false), "Delete b")
+    assert r.executed.len() == 0
+    assert r.result == "missing input b"
+    assert r.clean == "missing input b"
+}
+
+test "a cycle is rejected with its path" {
+    let r = row(matrix(reverse: false), "Add an edge from F back into L")
+    assert r.result == "cycle F > L > F"
+    assert r.clean == "cycle F > L > F"
+}
+
+// Negative control: the matrix must notice an evaluator that does not prune.
+test "without cutoff the comment edit also runs F, and the matrix reports it" {
+    let rows = matrix(cutoff: false)
+    let r = row(rows, "Replace a with A#comment")
+    assert r.executed == ["L", "F"]
+    assert !r.ok
+    assert !all_ok(rows)
+}
+
+priv fn switched() -> graph.Graph {
+    let g = fixture(false)
+    for a in mut g.actions {
+        if a.name == "L" { a.switch = .Some(graph.Switch { config: "cfg", slot: 1 }) }
+    }
+    g
+}
+
+priv fn reads_of(e: Engine, name: str) -> Vec<Read> {
+    if e.memos.get_view(name) is .Some(m) { return m.reads.clone() }
+    []
+}
+
+test "a read holds a digest, not the text" {
+    let e = Engine.new()
+    let w = world()
+    assert build(mut e, fixture(false), mut w).result == "AB/CD"
+    let reads = reads_of(e, "L")
+    assert reads.len() == 2
+    assert reads[0] == Read { source: .File("a"), seen: .Present(digest_of("A\n")) }
+    assert reads_of(e, "F")[0] == Read { source: .Output("L"), seen: .Present(digest_of("AB")) }
+}
+
+test "the absent configuration file is recorded as a read" {
+    let e = Engine.new()
+    let w = world()
+    assert build(mut e, switched(), mut w).result == "AB/CD"
+    let reads = reads_of(e, "L")
+    assert reads.len() == 3
+    assert reads[0] == Read { source: .File("cfg"), seen: .Absent }
+}
+
+test "creating the configuration switches L from b to d and drops the old edge" {
+    let g = switched()
+    let e = Engine.new()
+    let w = world()
+    assert build(mut e, g, mut w).result == "AB/CD"
+
+    w.files.insert("cfg", "d\n")
+    let second = build(mut e, g, mut w)
+    assert second.result == "AD/CD"
+    assert second.executed == ["L", "F"]
+    assert clean(g, w) == "AD/CD"
+    let reads = reads_of(e, "L")
+    assert !reads.contains(Read { source: .File("b"), seen: .Present(digest_of("B\n")) })
+    assert reads.contains(Read { source: .File("d"), seen: .Present(digest_of("D\n")) })
+
+    // b is no longer an input of L, so changing it runs nothing.
+    w.files.insert("b", "Z\n")
+    let third = build(mut e, g, mut w)
+    assert third.result == "AD/CD"
+    assert third.executed.len() == 0
+    assert clean(g, w) == "AD/CD"
+
+    // d is an input of both L and R now.
+    w.files.insert("d", "Q\n")
+    let fourth = build(mut e, g, mut w)
+    assert fourth.result == "AQ/CQ"
+    assert fourth.executed == ["L", "R", "F"]
+    assert clean(g, w) == "AQ/CQ"
+}
+
+test "deleting the configuration revalidates L and switches it back" {
+    let g = switched()
+    let e = Engine.new()
+    let w = world()
+    w.files.insert("cfg", "d\n")
+    assert build(mut e, g, mut w).result == "AD/CD"
+
+    let _ = w.files.remove("cfg")
+    let second = build(mut e, g, mut w)
+    assert second.result == "AB/CD"
+    assert second.executed == ["L", "F"]
+    assert clean(g, w) == "AB/CD"
+}
+
+test "a changed definition runs the action again with the same inputs" {
+    let e = Engine.new()
+    let w = world()
+    assert build(mut e, fixture(false), mut w).result == "AB/CD"
+
+    let g = fixture(false)
+    for a in mut g.actions {
+        if a.name == "F" { a.spec = "+" }
+    }
+    let second = build(mut e, g, mut w)
+    assert second.result == "AB+CD"
+    assert second.executed == ["F"]
+    assert clean(g, w) == "AB+CD"
+}
+
+test "a missing input leaves the last good memo, so restoring it runs nothing" {
+    let g = fixture(false)
+    let e = Engine.new()
+    let w = world()
+    assert build(mut e, g, mut w).result == "AB/CD"
+    let good = e.memos.lookup("L")
+
+    let _ = w.files.remove("b")
+    let second = build(mut e, g, mut w)
+    assert second.result == "missing input b"
+    assert second.executed.len() == 0
+    assert e.memos.lookup("L") == good
+
+    w.files.insert("b", "B\n")
+    let third = build(mut e, g, mut w)
+    assert third.result == "AB/CD"
+    assert third.executed.len() == 0
+    assert clean(g, w) == "AB/CD"
+}
+
+test "a failed run leaves the last good memo and stops its dependents" {
+    let g = fixture(false)
+    let e = Engine.new()
+    let w = world()
+    assert build(mut e, g, mut w).result == "AB/CD"
+    let good = e.memos.lookup("L")
+
+    w.files.insert("a", "X\n")
+    w.broken = .Some("L")
+    let second = build(mut e, g, mut w)
+    assert second.result == "failed: L exited 1"
+    assert second.executed == ["L"]
+    assert clean(g, w) == "failed: L exited 1"
+    assert e.memos.lookup("L") == good
+
+    // A failure is not remembered: the same inputs run the action again.
+    let third = build(mut e, g, mut w)
+    assert third.executed == ["L"]
+
+    // Back on the inputs of the last good run, nothing runs.
+    w.broken = .None
+    w.files.insert("a", "A\n")
+    let fourth = build(mut e, g, mut w)
+    assert fourth.result == "AB/CD"
+    assert fourth.executed.len() == 0
+    assert clean(g, w) == "AB/CD"
+
+    // With the new input again, L and F run.
+    w.files.insert("a", "X\n")
+    let fifth = build(mut e, g, mut w)
+    assert fifth.result == "XB/CD"
+    assert fifth.executed == ["L", "F"]
+    assert clean(g, w) == "XB/CD"
+}
+
+test "asking again without answering repeats the question" {
+    let e = Engine.new()
+    let g = fixture(false)
+    let s = Session.new(["L"])
+    assert s.next(e, g)? is .Observe("a")
+    assert s.next(e, g)? is .Observe("a")
+}

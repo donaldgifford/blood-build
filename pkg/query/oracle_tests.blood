@@ -1,0 +1,240 @@
+/// The three-action fixture from INV-0003 as an in-memory world: files are texts, an
+/// action joins the normalized text of its inputs, and a counting driver answers the
+/// session's questions. A clean evaluation is written separately from the session so that
+/// the two can disagree.
+namespace query
+
+priv struct World {
+    files: Map<str, str>
+    /// Content by digest, as a store would hold it.
+    blobs: Map<str, str>
+    /// An action whose body fails when it runs.
+    broken: Option<str> = .None
+}
+
+priv fn digest_of(text: str) -> str { std.enc.hex_str(std.hash.blake3(std.bytes.of_str(text))) }
+
+/// Strip from the first `#`, then trim.
+priv fn normalize(text: str) -> str {
+    let end = text.find("#") ?? text.len()
+    text[0..end].trim()
+}
+
+priv fn world() -> World {
+    let files: Map<str, str> = []
+    files.insert("a", "A\n")
+    files.insert("b", "B\n")
+    files.insert("c", "C\n")
+    files.insert("d", "D\n")
+    World { files, blobs: [] }
+}
+
+priv fn World.observe(mut w: World, path: str) -> FileNow {
+    let .Some(text) = w.files.lookup(path) else { return FileNow { digest: .None } }
+    let digest = digest_of(text)
+    w.blobs.insert(digest.clone(), text.clone())
+    FileNow { digest: .Some(digest), target: .Some(normalize(text)) }
+}
+
+/// The action body: join the normalized text of every input with the action's spec.
+priv fn World.run(mut w: World, action: graph.Action, reads: Vec<Read>) -> Ran {
+    if w.broken is .Some(name) {
+        if name == action.name { return .Failed("${action.name} exited 1") }
+    }
+    let skip: u64 = if action.switch.is_some() { 1 } else { 0 }
+    let parts: Vec<str> = []
+    for i in skip..reads.len() {
+        if reads[i].seen is .Present(digest) { parts.push(normalize(w.blobs.lookup(digest) ?? "")) }
+    }
+    let out = std.text.join(parts, action.spec)
+    let digest = digest_of(out)
+    w.blobs.insert(digest.clone(), out)
+    .Built(digest)
+}
+
+priv fn World.show(w: World, outcome: Option<Outcome>) -> str {
+    match outcome {
+        .None => "no outcome"
+        .Some(.Built(digest)) => w.blobs.lookup(digest) ?? "lost blob"
+        .Some(.Missing(path)) => "missing input $path"
+        .Some(.Failed(reason)) => "failed: $reason"
+    }
+}
+
+/// What one build did.
+priv struct Built {
+    result: str
+    executed: Vec<str>
+    visited: Vec<str>
+}
+
+/// Build every action in graph order and show the outcome of the last one.
+priv fn build(mut e: Engine, g: graph.Graph, mut w: World) -> Built {
+    let names: Vec<str> = []
+    for a in g.actions { names.push(a.name.clone()) }
+    let last = names[names.len() - 1].clone()
+    let s = Session.new(names)
+    let result = try {
+        loop {
+            match s.next(e, g)? {
+                .Observe(path) => s.file(path, w.observe(path))
+                .Run { name, reads } => {
+                    let ran = w.run(g.find(name)?, reads)
+                    s.ran(mut e, name, ran)
+                }
+                .Done => break
+            }
+        }
+        w.show(s.outcome(last))
+    } catch { f => f.show() }
+    Built { result, executed: s.executed.clone(), visited: s.visited.clone() }
+}
+
+priv fn clean_at(g: graph.Graph, w: World, name: str, mut stack: Vec<str>) -> Outcome fails { graph.Fault } {
+    if stack.contains(name) { fail graph.Fault.Cycle(graph.cycle_through(stack, name)) }
+    let action = g.find(name)?
+    stack.push(name.clone())
+    let target: Option<str> = .None
+    if action.switch is .Some(sw) {
+        if w.files.lookup(sw.config) is .Some(text) { target = .Some(normalize(text)) }
+    }
+    let parts: Vec<str> = []
+    let stopped: Option<Outcome> = .None
+    for source in action.effective_inputs(target) {
+        match source {
+            .File(path) => {
+                if w.files.lookup(path) is .Some(text) {
+                    parts.push(normalize(text))
+                } else {
+                    stopped = .Some(.Missing(path.clone()))
+                    break
+                }
+            }
+            .Output(dep) => {
+                match clean_at(g, w, dep, mut stack)? {
+                    .Built(text) => parts.push(normalize(text))
+                    other => {
+                        stopped = .Some(other)
+                        break
+                    }
+                }
+            }
+        }
+    }
+    let _ = stack.pop() ?? ""
+    if stopped is .Some(outcome) { return outcome }
+    if w.broken is .Some(bad) {
+        if bad == name { return .Failed("$name exited 1") }
+    }
+    .Built(std.text.join(parts, action.spec))
+}
+
+/// A clean evaluation with no memory. Here `Built` holds the text itself, not a digest.
+priv fn clean(g: graph.Graph, w: World) -> str {
+    let stack: Vec<str> = []
+    let last = g.actions[g.actions.len() - 1].name.clone()
+    try {
+        match clean_at(g, w, last, mut stack)? {
+            .Built(text) => text
+            .Missing(path) => "missing input $path"
+            .Failed(reason) => "failed: $reason"
+        }
+    } catch { f => f.show() }
+}
+
+/// The fixture graph. `reverse` swaps the two independent actions.
+priv fn fixture(reverse: bool) -> graph.Graph {
+    let l = graph.Action { name: "L", inputs: [.File("a"), .File("b")], spec: "" }
+    let r = graph.Action { name: "R", inputs: [.File("c"), .File("d")], spec: "" }
+    let f = graph.Action { name: "F", inputs: [.Output("L"), .Output("R")], spec: "/" }
+    if reverse { return graph.Graph { actions: [r, l, f] } }
+    graph.Graph { actions: [l, r, f] }
+}
+
+priv enum Edit {
+    /// Build again with nothing changed. A touch changes no content, so it is the same row.
+    Nothing
+    Put { path: str, text: str }
+    Delete(str)
+    /// Give an action one more input.
+    AddInput { action: str, source: graph.Source }
+}
+
+priv struct Case {
+    change: str
+    edit: Edit
+    /// The action bodies that must run, in any order.
+    runs: Vec<str>
+    result: str
+}
+
+priv fn cases() -> Vec<Case> {
+    [
+        Case { change: "Repeat or touch a", edit: .Nothing, runs: [], result: "AB/CD" }
+        Case { change: "Replace a with X", edit: .Put { path: "a", text: "X\n" }, runs: ["L", "F"], result: "XB/CD" }
+        Case { change: "Replace c with Y", edit: .Put { path: "c", text: "Y\n" }, runs: ["R", "F"], result: "AB/YD" }
+        Case { change: "Replace a with A#comment", edit: .Put { path: "a", text: "A#comment\n" }, runs: ["L"], result: "AB/CD" }
+        Case { change: "Delete b", edit: .Delete("b"), runs: [], result: "missing input b" }
+        Case { change: "Add an edge from F back into L", edit: .AddInput { action: "L", source: .Output("F") }, runs: [], result: "cycle F > L > F" }
+    ]
+}
+
+priv fn apply(edit: Edit, mut g: graph.Graph, mut w: World) {
+    match edit {
+        .Nothing => {}
+        .Put { path, text } => w.files.insert(path.clone(), text.clone())
+        .Delete(path) => { let _ = w.files.remove(path) }
+        .AddInput { action, source } => {
+            for a in mut g.actions {
+                if a.name == action { a.inputs.push(source.clone()) }
+            }
+        }
+    }
+}
+
+priv struct Row {
+    change: str
+    executed: Vec<str>
+    visited: Vec<str>
+    result: str
+    clean: str
+    ok: bool
+}
+
+priv fn sorted(names: Vec<str>) -> Vec<str> {
+    let copy = names.clone()
+    copy.sort()
+    copy
+}
+
+/// Which variant of the matrix to run.
+@derive(Copy)
+priv struct Setup {
+    reverse: bool = false
+    cutoff: bool = true
+}
+
+/// Warm the baseline, then apply each change to a fresh copy of it and compare the build
+/// with a clean evaluation.
+priv fn matrix(setup: Setup) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let warm = Engine.new()
+    warm.cutoff = setup.cutoff
+    let base = world()
+    let cold = build(mut warm, fixture(setup.reverse), mut base)
+    let cold_clean = clean(fixture(setup.reverse), base)
+    let cold_ok = sorted(cold.executed) == ["F", "L", "R"] && cold.result == "AB/CD" && cold.result == cold_clean
+    rows.push(Row { change: "Cold build", executed: cold.executed, visited: cold.visited, result: cold.result, clean: cold_clean, ok: cold_ok })
+
+    for c in cases() {
+        let e = warm.clone()
+        let g = fixture(setup.reverse)
+        let w = base.clone()
+        apply(c.edit, mut g, mut w)
+        let got = build(mut e, g, mut w)
+        let want = clean(g, w)
+        let ok = sorted(got.executed) == sorted(c.runs) && got.result == c.result && got.result == want
+        rows.push(Row { change: c.change.clone(), executed: got.executed, visited: got.visited, result: got.result, clean: want, ok })
+    }
+    rows
+}

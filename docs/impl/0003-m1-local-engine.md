@@ -128,7 +128,7 @@ Turn the evaluator from [INV-0003](../investigation/0003-build-the-three-action-
 - [x] Replace full-text reads with content digests
 - [x] Keep the action definition in what identifies a memo
 - [x] Keep a failed result from overwriting the last good memo Only a successful run makes a memo. A missing input or a failed run is recomputed on the next build
-- [ ] Carry the edit matrix and the optional-configuration rows over as the regression oracle
+- [x] Carry the edit matrix and the optional-configuration rows over as the regression oracle
 
 <!--docz:tasks:end-->
 

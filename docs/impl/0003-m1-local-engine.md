@@ -156,7 +156,7 @@ Turn the store from [INV-0004](../investigation/0004-recover-a-persistent-build-
 - [x] Record output modes and executable bits in the manifest
 - [x] Name the I/O errors each catch arm expects. `blood lint` reported 13 findings in the spike No catch-all arm remains. `blood lint` reports nothing for `cas` and `cache`
 - [x] Decide on directory syncs and add a fault that models power loss Both directories are synced after a rename. The power loss fault is `std.sim.sim_fs_cut_sweep` over the publish path: it cuts before and after every mutating file system call and drops or tears what was not synced. A publisher that commits the record first fails the same sweep
-- [ ] Measure the cost of verifying a blob on every hit and choose when to verify
+- [x] Measure the cost of verifying a blob on every hit and choose when to verify Measured on the NixOS host with a warm page cache, 20 repeats, three runs: 4.8 to 5.4 ms to verify a 16 MiB blob (about 0.3 ms per MiB) and 3.3 µs for a 2-byte blob, against 0.8 µs to check that it exists. Choice for M1: verify on every hit. It costs less than starting one process for anything under about 2 MiB, and it is what turns a corrupt or truncated blob into a rebuild. Revisit when the no-op benchmark of a large tree shows it
 
 <!--docz:tasks:end-->
 

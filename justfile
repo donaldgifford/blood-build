@@ -71,9 +71,32 @@ blood-api-diff version=blood_version:
     @test -f docs/blood/{{version}}/api-diff.txt || tools/blood-docs/sync.sh {{version}}
     @cat docs/blood/{{version}}/UPGRADE.md docs/blood/{{version}}/api-diff.txt
 
+# Where the gate keeps its compiler store: outside the repository, so no .blood/ lands beside sources
+blood_db := env("BLOOD_GATE_DB", cache_directory() / "blood-build" / "db")
+
+# Check and lint every workspace member with the compiler workspace.blood pins
+[group('blood')]
+blood-check:
+    @blood --db "{{blood_db}}" check
+    @blood --db "{{blood_db}}" lint
+
+# Run every workspace member's tests
+[group('blood')]
+test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    members=(cmd/*/package.blood pkg/*/package.blood internal/*/package.blood)
+    if (( ${#members[@]} == 0 )); then
+      # blood test exits 2 when it finds no tests at all.
+      echo "blood test: the workspace has no members yet"
+      exit 0
+    fi
+    blood --db "{{blood_db}}" test --all-reaching
+
 # ─── Composite gates ────────────────────────────────────────────────
 
 # Pre-commit gate
 [group('gate')]
-check: lint
+check: lint blood-check test
     @echo "✓ Pre-commit checks passed"

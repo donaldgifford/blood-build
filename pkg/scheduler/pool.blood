@@ -1,0 +1,102 @@
+/// A ready list with CPU and memory reservations. It holds one entry for each action
+/// that has to run and nothing for the rest of the graph, so a build that runs two
+/// actions sets up two entries however large the graph is.
+///
+/// The pool is plain data. A caller that runs actions on several tasks keeps it behind
+/// one lock: INV-0006 found one lock over one ready list cheap enough when every action
+/// starts a process.
+namespace scheduler
+
+/// What one action reserves while it runs.
+@derive(Copy, Eq)
+pub struct Cost {
+    pub cpu: u64 = 1
+    pub memory_mb: u64 = 0
+}
+
+/// What the machine offers. Zero memory means memory is not limited.
+@derive(Copy, Eq)
+pub struct Limits {
+    pub cpu: u64
+    pub memory_mb: u64 = 0
+}
+
+priv struct Entry {
+    name: str
+    cost: Cost
+}
+
+pub struct Pool {
+    pub limits: Limits
+    priv ready: Vec<Entry>
+    priv held: Map<str, Cost>
+    pub cpu_used: u64 = 0
+    pub memory_used: u64 = 0
+    pub peak_cpu: u64 = 0
+    pub peak_memory: u64 = 0
+    pub peak_running: u64 = 0
+    /// How many actions were ever offered: the setup this build paid for.
+    pub offered: u64 = 0
+}
+
+@derive(Eq)
+pub enum Pick {
+    /// Start this action. Its reservation is held until `release`.
+    Start(str)
+    /// Something is ready and does not fit beside what is running.
+    Full
+    /// Nothing is ready.
+    Empty
+}
+
+pub fn Pool.new(limits: Limits) -> Pool {
+    Pool { limits: Limits { cpu: std.num.max(limits.cpu, 1), memory_mb: limits.memory_mb }, ready: [], held: [] }
+}
+
+priv fn Pool.can_ever_fit(p: Pool, cost: Cost) -> bool {
+    cost.cpu <= p.limits.cpu && (p.limits.memory_mb == 0 || cost.memory_mb <= p.limits.memory_mb)
+}
+
+priv fn Pool.fits_now(p: Pool, cost: Cost) -> bool {
+    p.cpu_used + cost.cpu <= p.limits.cpu
+        && (p.limits.memory_mb == 0 || p.memory_used + cost.memory_mb <= p.limits.memory_mb)
+}
+
+/// Add an action that is ready to run. False means it asks for more than the machine
+/// has, so it can never start: the caller fails it instead of waiting for ever.
+pub fn Pool.offer(mut p: Pool, name: str, cost: Cost) -> bool {
+    if !p.can_ever_fit(cost) { return false }
+    p.ready.push(Entry { name: name.clone(), cost })
+    p.offered += 1
+    true
+}
+
+/// Take the oldest ready action whose reservation fits now.
+pub fn Pool.pick(mut p: Pool) -> Pick {
+    if p.ready.len() == 0 { return .Empty }
+    let at: Option<u64> = for i in 0..p.ready.len() {
+        if p.fits_now(p.ready[i].cost) { break .Some(i) }
+    } else { .None }
+    let .Some(i) = at else { return .Full }
+    let entry = p.ready.remove(i) catch { std.NotFound { .. } => return .Empty }
+    p.cpu_used += entry.cost.cpu
+    p.memory_used += entry.cost.memory_mb
+    p.held.insert(entry.name.clone(), entry.cost)
+    p.peak_cpu = std.num.max(p.peak_cpu, p.cpu_used)
+    p.peak_memory = std.num.max(p.peak_memory, p.memory_used)
+    p.peak_running = std.num.max(p.peak_running, p.held.len())
+    .Start(entry.name)
+}
+
+/// Give back the reservation of an action `pick` started. Call it on every path an
+/// action can end by. Releasing twice, or releasing an action that never started, does
+/// nothing.
+pub fn Pool.release(mut p: Pool, name: str) {
+    let .Some(cost) = p.held.remove(name) else { return }
+    p.cpu_used -= cost.cpu
+    p.memory_used -= cost.memory_mb
+}
+
+pub fn Pool.running(p: Pool) -> u64 { p.held.len() }
+
+pub fn Pool.waiting(p: Pool) -> u64 { p.ready.len() }

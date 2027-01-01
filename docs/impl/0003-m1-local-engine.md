@@ -210,7 +210,7 @@ Join the three parts behind `cmd/bb` and a manifest. [INV-0006](../investigation
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Add `pkg/scheduler` with CPU and memory reservations, and size the setup of an incremental build by the dirty set
+- [x] Add `pkg/scheduler` with CPU and memory reservations, and size the setup of an incremental build by the dirty set `Pool` is one ready list with reservations, kept behind one lock by its caller. It holds an entry only for an action that has to run, so setup follows the dirty set. The query session hands out independent actions together so that more than one can hold a reservation
 - [ ] Add `pkg/workspace` for path identity and the immutable input view
 - [ ] Read a manifest that declares a generator, a C compile and a link
 - [ ] Add `bb build` with a stable exit status and one line per action that ran

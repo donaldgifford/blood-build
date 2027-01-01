@@ -1,0 +1,75 @@
+namespace scheduler
+
+test "actions start until the CPUs are reserved and again after a release" {
+    let p = Pool.new(Limits { cpu: 2 })
+    for name in ["a", "b", "c"] { assert p.offer(name, Cost {}) }
+    assert p.pick() == .Start("a")
+    assert p.pick() == .Start("b")
+    assert p.pick() == .Full
+    assert p.running() == 2 && p.waiting() == 1
+    p.release("a")
+    assert p.pick() == .Start("c")
+    assert p.pick() == .Empty
+    p.release("b")
+    p.release("c")
+    assert p.cpu_used == 0 && p.running() == 0
+    assert p.peak_cpu == 2 && p.peak_running == 2
+}
+
+test "memory is reserved as well as CPUs" {
+    let p = Pool.new(Limits { cpu: 8, memory_mb: 1000 })
+    assert p.offer("big", Cost { memory_mb: 700 })
+    assert p.offer("also-big", Cost { memory_mb: 600 })
+    assert p.offer("small", Cost { memory_mb: 200 })
+    assert p.pick() == .Start("big")
+    // The second does not fit beside the first. The third does, and is not held up.
+    assert p.pick() == .Start("small")
+    assert p.pick() == .Full
+    assert p.memory_used == 900
+    p.release("big")
+    assert p.pick() == .Start("also-big")
+    assert p.peak_memory == 900
+}
+
+test "an action that asks for more than the machine has is refused" {
+    let p = Pool.new(Limits { cpu: 2, memory_mb: 100 })
+    assert !p.offer("wide", Cost { cpu: 3 })
+    assert !p.offer("heavy", Cost { memory_mb: 101 })
+    assert p.offer("fits", Cost { cpu: 2, memory_mb: 100 })
+    assert p.waiting() == 1
+    assert p.offered == 1
+}
+
+test "no memory limit means any memory reservation fits" {
+    let p = Pool.new(Limits { cpu: 1 })
+    assert p.offer("heavy", Cost { memory_mb: 1000000 })
+    assert p.pick() == .Start("heavy")
+}
+
+test "a release that matches no start changes nothing" {
+    let p = Pool.new(Limits { cpu: 1 })
+    assert p.offer("a", Cost {})
+    p.release("a")
+    assert p.pick() == .Start("a")
+    p.release("a")
+    p.release("a")
+    p.release("never")
+    assert p.cpu_used == 0
+    assert p.pick() == .Empty
+}
+
+test "a limit of no CPUs still runs one action at a time" {
+    let p = Pool.new(Limits { cpu: 0 })
+    assert p.offer("a", Cost {})
+    assert p.offer("b", Cost {})
+    assert p.pick() == .Start("a")
+    assert p.pick() == .Full
+}
+
+test "the pool holds only what was offered" {
+    let p = Pool.new(Limits { cpu: 4 })
+    assert p.offer("one", Cost {})
+    assert p.offer("two", Cost {})
+    assert p.offered == 2
+    assert p.waiting() == 2
+}

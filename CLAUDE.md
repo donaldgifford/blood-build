@@ -1,13 +1,13 @@
 # blood-build
 
-A native, polyglot build engine written in Blood. It holds documents, the phase zero experiments and their evidence, and the M1 local engine: `bb build` over a manifest, tested on one Linux host (IMPL-0003).
+A native, polyglot build engine written in Blood. It holds documents, the phase zero experiments and their evidence, and the M1 local engine: `bb build` over a manifest, tested on Linux x86-64 and macOS arm64 (IMPL-0003).
 
 ## Route
 
 - **What we are building and why:** RFC-0001 in `docs/rfc/`.
 - **Decisions:** `docs/adr/`. All twelve are Proposed.
 - **How each part should work:** `docs/design/`. DESIGN-0006 holds the proposed source layout. DESIGN-0007 is the benchmark protocol.
-- **What to do next, and in what order:** IMPL-0003 (M1, the local engine, in progress) in `docs/impl/`. IMPL-0002 holds the milestones M0 to M6. M0 is complete. IMPL-0001 (phase zero experiments) is complete.
+- **What to do next, and in what order:** IMPL-0002 in `docs/impl/` holds the milestones M0 to M6. M0 and M1 are complete. IMPL-0003 (M1, the local engine) is complete. IMPL-0001 (phase zero experiments) is complete.
 - **Experiments and research:** `docs/investigation/`. INV-0001 to INV-0007 are the feasibility spikes. INV-0008 is the upstream source review.
 - **What M1 does, its hosts, exclusions and how to reproduce it:** `tests/m1/README.md`. `pkg/README.md` describes the engine packages.
 - **Spike runners and evidence:** `spikes/README.md` has the reproduction recipe, supported hosts and known exclusions. `spikes/inv-000N/run.sh`, one per feasibility spike, with small results in `spikes/inv-000N/results/`. Each works outside the repository and prints `RESULT INV-000N PASS`, `FAIL` or `BLOCKED`. Set `SPIKE_WORK` to a scratch directory to reuse the upstream checkout and seed between runs. They need Clang 16 or newer on PATH.
@@ -31,7 +31,7 @@ just blood-install  # install the pinned compiler, checked against a committed h
 
 - Create a document with `docz create <type> "<title>"`. Change a status with `docz status set`. Run `docz update` after any edit to a document.
 - Do not run prettier across `docs/`. It breaks the tables of contents and index tables docz generates. docz documents are not wrapped. `just fmt-prettier FILE...` is for other markdown.
-- CI runs `just lint`, and `just blood-check test test-m1` on Linux and on the hosted macOS runner with the pinned compiler. `just test-recovery` runs on Linux only. These jobs have not run yet: nothing from this branch has been pushed.
+- CI runs `just lint`, and `just blood-check test test-m1` on Linux and on the hosted macOS runner with the pinned compiler. `just test-recovery` runs on Linux only.
 - The root `workspace.blood` pins the compiler and lists members under `cmd/`, `pkg/` and `internal/`. The spike packages are not members. The gate keeps its store in the user cache directory (`BLOOD_GATE_DB` overrides it).
 - The Blood gate needs Clang 16 or newer on PATH.
 - To move the pin, change `toolchain:` in `workspace.blood` and add the new archives' hashes to `tools/blood-toolchain/SHA256SUMS`.

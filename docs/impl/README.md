@@ -36,6 +36,6 @@ docz create impl "Your Implementation Title"
 | --- | --- | --- | --- | --- | --- |
 | IMPL-0001 | Phase zero feasibility spikes | Completed | 2026-12-30 | Donald Gifford | [0001-phase-zero-feasibility-spikes.md](0001-phase-zero-feasibility-spikes.md) |
 | IMPL-0002 | Milestones and release gates | In Progress | 2026-12-30 | Donald Gifford | [0002-milestones-and-release-gates.md](0002-milestones-and-release-gates.md) |
-| IMPL-0003 | M1 local engine | In Progress | 2026-12-30 | Donald Gifford | [0003-m1-local-engine.md](0003-m1-local-engine.md) |
+| IMPL-0003 | M1 local engine | Completed | 2026-12-30 | Donald Gifford | [0003-m1-local-engine.md](0003-m1-local-engine.md) |
 <!-- markdownlint-restore -->
 <!-- END DOCZ AUTO-GENERATED -->

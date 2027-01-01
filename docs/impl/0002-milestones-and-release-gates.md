@@ -124,7 +124,7 @@ User-visible demonstration: Build a generator, C object and executable from a ma
 <!--docz:criteria:start-->
 #### Success Criteria
 
-- Clean parity, no-op, relocation, cancellation and recovery tests pass *(on Linux x86-64, by hand, 2027-01-01: [tests/m1/results/m1.tsv](../../tests/m1/results/m1.tsv). macOS arm64 has not run)*
+- Clean parity, no-op, relocation, cancellation and recovery tests pass *(on Linux x86-64 by hand, 2027-01-01: [tests/m1/results/m1.tsv](../../tests/m1/results/m1.tsv). On `ubuntu-latest` and on macOS arm64 in CI: [the first CI run](https://github.com/donaldgifford/blood-build/actions/runs/53191733693), 2027-01-01, at commit `15ce952`)*
 
 <!--docz:criteria:end-->
 <!--docz:phase:end-->

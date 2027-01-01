@@ -1,7 +1,7 @@
 ---
 id: IMPL-0003
 title: "M1 local engine"
-status: In Progress
+status: Completed
 author: Donald Gifford
 created: 2026-12-30
 ---
@@ -100,8 +100,8 @@ The first engine code needs a workspace to live in and a gate that runs it. CI l
 - [x] Install the pinned compiler in CI with `blood toolchain install`, and run the gate there. The automatic download refuses to run in CI unless `BLOOD_TOOLCHAIN_AUTO=1` is set Done with `tools/blood-toolchain/install.sh` in place of `blood toolchain install`, because a fresh runner has no `blood` to run it. The installed compiler is the pinned one, so no automatic download happens. The job has not run yet: it needs a push
 - [x] Find out whether `blood toolchain install` verifies a checksum. If it does not, keep the verified download that `spikes/lib.sh` does against `seed.json` It does: it checks the archive against the `SHA256SUMS.txt` of the same release and fails closed. That file is not pinned by this repository, and CI has no `blood` to run the command with, so `tools/blood-toolchain/install.sh` keeps the verified download against hashes committed in `tools/blood-toolchain/SHA256SUMS`
 - [x] Add a `fixtures/` directory with the generator, C source and expected output manifest the demonstration builds
-- [ ] Confirm that the pin resolves on both hosts: Linux x86-64 and macOS arm64 *(deferred - human required: Linux x86-64 resolves locally. macOS arm64 can only be confirmed by the hosted runner, which needs this branch pushed)*
-- [x] Add a CI job on the hosted `macos-latest` runner that runs the same gate The job is in the workflow. It has not run yet: it needs a push
+- [x] Confirm that the pin resolves on both hosts: Linux x86-64 and macOS arm64 Both resolve. [the first CI run](https://github.com/donaldgifford/blood-build/actions/runs/53191733693), 2027-01-01, at commit `15ce952`, installed blood 0.0.29 on `ubuntu-latest` and on `macos-latest`, each checked against its committed hash
+- [x] Add a CI job on the hosted `macos-latest` runner that runs the same gate The job is in the workflow and passed on its first run
 
 <!--docz:tasks:end-->
 
@@ -249,7 +249,7 @@ The exit condition [IMPL-0002](0002-milestones-and-release-gates.md) sets for M1
 <!--docz:criteria:start-->
 #### Success Criteria
 
-- All five tests pass on Linux x86-64 and on macOS arm64 *(Linux x86-64: pass, by hand, 2027-01-01. macOS arm64: deferred - human required: the CI job that runs them on `macos-latest` exists and can only run once this branch is pushed)*
+- All five tests pass on Linux x86-64 and on macOS arm64 *(Linux x86-64: pass, by hand on NixOS and in CI on `ubuntu-latest`. macOS arm64: pass, in CI on `macos-latest`. [the first CI run](https://github.com/donaldgifford/blood-build/actions/runs/53191733693), 2027-01-01, at commit `15ce952`: 47 rows and no mismatch on each)*
 - The publication says which host results came from CI and which from a run by hand
 - The M1 tasks in [IMPL-0002](0002-milestones-and-release-gates.md) are ticked
 
@@ -313,20 +313,20 @@ These are open. This plan does not make them.
 | [ADR-0007](../adr/0007-worker-scheduling.md): worker scheduling | Phase 5 | Proposed. [INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md) supports one lock for process actions only |
 | [ADR-0003](../adr/0003-core-package-consumption.md): which `blood_core` helpers to reuse behind an adapter | Any phase that hashes or packs | Proposed, with evidence from [INV-0002](../investigation/0002-consume-bloodcore-outside-the-compiler.md) |
 | The manifest format for M1 | Phase 5 | Phase 5 reads a JSON file, `bb.json`, as a stopgap so that M1 can be demonstrated. It is not a decision about the build definition language: [ADR-0009](../adr/0009-build-definition-languages.md) is still Proposed and no experiment bears on it |
-| Supported hosts for M1 | Phase 6 | Linux on x86-64 and macOS on Apple silicon. Decided by Donald Gifford on 2026-12-30. Only NixOS on x86-64 has been tested |
-| How macOS is gated | Phase 1 | A GitHub-hosted `macos-latest` runner. Decided by Donald Gifford on 2026-12-30. Not yet tried |
+| Supported hosts for M1 | Phase 6 | Linux on x86-64 and macOS on Apple silicon. Decided by Donald Gifford on 2026-12-30. Tested on NixOS by hand, and on `ubuntu-latest` and `macos-latest` in CI |
+| How macOS is gated | Phase 1 | A GitHub-hosted `macos-latest` runner. Decided by Donald Gifford on 2026-12-30. The job passed on its first run, 2027-01-01 |
 
 ### The second host
 
-macOS on Apple silicon is a supported host for M1. The pinned seed ships a `macos-arm64` build. Nothing has run there yet, and three things stand in the way:
+macOS on Apple silicon is a supported host for M1. The pinned seed ships a `macos-arm64` build. When this plan was written nothing had run there, and three things stood in the way:
 
 - `spikes/lib.sh` downloads the `linux-x86_64` seed only. The engine gate uses the `toolchain:` pin instead, which upstream documents for macOS arm64.
 - The spike runners and packages use Linux interfaces: `/proc/self/status` for peak memory, `pgrep -g`, `sha256sum`, `nproc` and `timeout`.
 - CI runs on `ubuntu-latest` only.
 
-The engine's own tests avoid the second point: peak memory is `std.perf.peak_rss_bytes`, the process-group check is `pgrep -g`, which both hosts have, and the exit tests use no `sha256sum`, `nproc` or `timeout`. CI now has a job on `macos-latest`. It has not run.
+The engine's own tests avoid the second point: peak memory is `std.perf.peak_rss_bytes`, the process-group check is `pgrep -g`, which both hosts have, and the exit tests use no `sha256sum`, `nproc` or `timeout`. CI has a job on `macos-latest`, which passed on its first run: the unit tests and the M1 exit tests. The recovery matrix runs on Linux only and has not run on macOS.
 
-There is no ARM build node of our own. The macOS gate will run on GitHub's hosted `macos-latest` runner, which is Apple silicon. This has not been tried here. Until that job exists and passes, macOS results come from a run by hand on a developer machine, and the publication must say so.
+There is no ARM build node of our own. The macOS gate will run on GitHub's hosted `macos-latest` runner, which is Apple silicon. Every macOS result comes from that runner. Nothing has been run by hand on a Mac.
 
 ### Other dependencies
 

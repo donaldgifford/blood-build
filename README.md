@@ -9,7 +9,8 @@ This repository is at an early stage. The seven feasibility experiments have
 run (M0). The first milestone of the engine, M1, is `bb build`: it builds a
 generator, a C compile and a link from a manifest, keeps results in a
 content-addressed store and reruns only what changed. It has been tested on
-one Linux host, accepts only trusted workspaces, and has no sandbox.
+Linux x86-64 and macOS arm64, accepts only trusted workspaces, and has no
+sandbox.
 [tests/m1/README.md](tests/m1/README.md) says what was tested and what was
 not. All twelve architecture decisions are still Proposed.
 

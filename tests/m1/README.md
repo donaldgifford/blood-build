@@ -17,12 +17,14 @@ runs only what changed.
 | Host | State | Source of the result |
 | ---- | ----- | -------------------- |
 | Linux x86-64, NixOS, kernel 6.18, btrfs | All exit tests pass, 2027-01-01 | A run by hand |
-| Linux x86-64, Ubuntu (`ubuntu-latest`) | Not run yet | CI will run it on the first push of this work |
-| macOS arm64 (`macos-latest`) | Not run yet | CI will run it on the first push of this work |
+| Linux x86-64, Ubuntu (`ubuntu-latest`) | Unit tests, the recovery matrix and all exit tests pass, 2027-01-01 | CI |
+| macOS arm64 (`macos-latest`) | Unit tests and all exit tests pass, 2027-01-01. The recovery matrix has not run there | CI |
 | Windows, other architectures | Not tried | |
 
-No result on this page came from CI. The CI jobs exist and have never run.
-Until they pass, macOS is a host M1 aims at and not one it supports.
+The CI results are from [the first CI
+run](https://github.com/donaldgifford/blood-build/actions/runs/53191733693), 2027-01-01, at commit `15ce952`.
+Nothing has been run by hand on a Mac. The recorded rows in `results/` and the
+benchmark are from the NixOS host.
 
 ## What was tested
 

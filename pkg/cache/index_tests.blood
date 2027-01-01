@@ -84,3 +84,59 @@ test "the first committed output is kept while its blob is intact" {
         std.sys.Fs.remove_tree(root)?
     }
 }
+
+priv fn sim_store() -> cas.Store { cas.Store { root: "/s/cas" } }
+priv fn sim_index() -> Index { Index { root: "/s/meta" } }
+priv fn sim_subject() -> str { subject_of("def", reads()) }
+
+priv fn sim_setup() needs { std.sys.Fs } fails { std.sys.IoError } {
+    sim_store().prepare()?
+    sim_index().prepare()?
+}
+
+/// The recovery invariant after a power loss: the key has no record, or it has a record
+/// that names an intact blob with the published bytes.
+priv fn sim_sound() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(out) = sim_index().lookup(key_of(sim_subject()))? else { return true }
+    out.digest == cas.hash_bytes(std.bytes.of_str("published")) && sim_store().intact(out.digest)?
+}
+
+/// Publish in the engine's order: the blob, then the record.
+priv layer PublishTarget(): std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    fn setup() fails { std.sys.IoError } { sim_setup()? }
+    fn run() fails { std.sys.IoError } {
+        let digest = sim_store().install("t", .Bytes(std.bytes.of_str("published")))?
+        let _ = sim_index().commit(sim_store(), "t", sim_subject(), Output { digest })?
+    }
+    fn verify() -> bool fails { std.sys.IoError } { sim_sound()? }
+}
+
+/// The wrong order: the record first, then the blob.
+priv layer BackwardsTarget(): std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    fn setup() fails { std.sys.IoError } { sim_setup()? }
+    fn run() fails { std.sys.IoError } {
+        let digest = cas.hash_bytes(std.bytes.of_str("published"))
+        let _ = sim_index().commit(sim_store(), "t", sim_subject(), Output { digest })?
+        let _ = sim_store().install("t", .Bytes(std.bytes.of_str("published")))?
+    }
+    fn verify() -> bool fails { std.sys.IoError } { sim_sound()? }
+}
+
+test "a power loss at any point leaves no record that names missing or torn bytes" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Env.Empty, std.sys.Process.Test, std.sys.Clock.Fixed, PublishTarget } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert sweep.baseline()
+    assert sweep.passed()
+    assert sweep.edges() >= 6
+    assert sweep.checks() > sweep.edges() * 2
+}
+
+// Negative control: the sweep must notice a publisher that commits before its bytes exist.
+test "the power loss sweep rejects a record committed before its blob" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Env.Empty, std.sys.Process.Test, std.sys.Clock.Fixed, BackwardsTarget } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert sweep.baseline()
+    assert !sweep.passed()
+}

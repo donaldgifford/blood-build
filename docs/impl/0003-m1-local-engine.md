@@ -154,8 +154,8 @@ Turn the store from [INV-0004](../investigation/0004-recover-a-persistent-build-
 - [x] Keep the publication order: temporary file, sync, rename to digest, manifest under a lock, materialize by copy
 - [x] Persist the read-replay memo, including absent reads and the optional configuration A record holds the action's definition and every read, absent ones included, and is keyed by their digest. A hit needs a whole record whose subject hashes to its key
 - [x] Record output modes and executable bits in the manifest
-- [ ] Name the I/O errors each catch arm expects. `blood lint` reported 13 findings in the spike
-- [ ] Decide on directory syncs and add a fault that models power loss
+- [x] Name the I/O errors each catch arm expects. `blood lint` reported 13 findings in the spike No catch-all arm remains. `blood lint` reports nothing for `cas` and `cache`
+- [x] Decide on directory syncs and add a fault that models power loss Both directories are synced after a rename. The power loss fault is `std.sim.sim_fs_cut_sweep` over the publish path: it cuts before and after every mutating file system call and drops or tears what was not synced. A publisher that commits the record first fails the same sweep
 - [ ] Measure the cost of verifying a blob on every hit and choose when to verify
 
 <!--docz:tasks:end-->

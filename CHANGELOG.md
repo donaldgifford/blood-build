@@ -24,8 +24,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - *(impl)* Plan M1, the local engine
 - *(impl)* Gate macOS on a hosted runner
 - *(impl)* Pin the compiler through the workspace manifest
+- *(design)* Write the DESIGN-0003 question as docz 2.11 reads it
 
 ### Miscellaneous Tasks
 
 - Fit the template tooling to this repository
+- *(spikes)* Move the pin to Blood 0.0.29
 

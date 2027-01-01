@@ -1,0 +1,194 @@
+namespace executor
+
+priv struct Bench {
+    root: str
+    sh: str
+    pgrep: str
+    path: str
+}
+
+priv fn bench() -> Bench needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.sys.Env.var("PATH") ?? ""
+    Bench {
+        root: std.r#test.TempDir.with_prefix("bb-exec")?.keep()
+        sh: platform.find_tool("sh", path)? ?? "/bin/sh"
+        pgrep: platform.find_tool("pgrep", path)? ?? "/usr/bin/pgrep"
+        path: path.clone()
+    }
+}
+
+/// A job that runs `script` with `sh -c` in a new staging directory named `name`.
+priv fn job(b: Bench, name: str, script: str, outputs: Vec<str>) -> Job needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${b.root}/$name/stage")?
+    Job {
+        argv: [b.sh.clone(), "-c", script.clone()]
+        env: ["PATH=${b.path}"]
+        stage: "${b.root}/$name/stage"
+        outputs: outputs.clone()
+        logs: "${b.root}/$name/logs"
+    }
+}
+
+test "a success reports the staged outputs with their executable bits" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let j = job(b, "ok", "printf hi > out.txt; printf x > tool; chmod +x tool; printf no > extra", ["out.txt", "tool"])?
+        let rep = run(j)
+        assert rep.outcome == .Succeeded
+        assert rep.outputs == [
+            Staged { path: "out.txt", bytes: 2, executable: false }
+            Staged { path: "tool", bytes: 1, executable: true }
+        ]
+        assert rep.pid != 0
+        assert rep.elapsed_ns > 0
+        assert std.sys.Fs.read_text("${j.stage}/out.txt")? == "hi"
+        discard(j.stage)?
+        assert !std.sys.Fs.exists(j.stage)?
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "a failing tool keeps its exit code and its output, and loses its staging directory" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let j = job(b, "seven", "printf made > out.txt; echo told; echo warned >&2; exit 7", ["out.txt"])?
+        let rep = run(j)
+        assert rep.outcome == .ToolFailed(.Exit(7))
+        assert rep.outputs.len() == 0
+        assert !std.sys.Fs.exists(j.stage)?
+        assert std.sys.Fs.read_text(rep.stdout.path)? == "told\n"
+        assert std.sys.Fs.read_text(rep.stderr.path)? == "warned\n"
+        assert rep.stdout.bytes == 5
+        assert rep.stderr.bytes == 7
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "a zero exit without a declared output is a tool failure" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let j = job(b, "missing", "printf x > other.txt", ["out.txt"])?
+        assert run(j).outcome == .ToolFailed(.MissingOutput("out.txt"))
+        assert !std.sys.Fs.exists(j.stage)?
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "death by a signal is reported as that signal" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let j = job(b, "signal", "kill -TERM $$$$; sleep 5", [])?
+        assert run(j).outcome == .ToolFailed(.Signal(15))
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "a program that cannot start is an infrastructure failure" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let j = job(b, "nothere", "true", ["out.txt"])?
+        j.argv = ["${b.root}/no-such-program"]
+        let rep = run(j)
+        assert rep.outcome is .Infrastructure(_)
+        assert rep.pid == 0
+        assert !std.sys.Fs.exists(j.stage)?
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "bytes that are not UTF-8 come back unchanged" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let j = job(b, "bytes", "printf '\\377\\376ok'; printf '\\300\\301' >&2", [])?
+        let rep = run(j)
+        assert rep.outcome == .Succeeded
+        assert std.sys.Fs.read(rep.stdout.path)? == [0xff, 0xfe, 0x6f, 0x6b]
+        assert std.sys.Fs.read(rep.stderr.path)? == [0xc0, 0xc1]
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "large output on both streams at once is kept whole and apart" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let n: u64 = 4194304
+        let j = job(b, "flood", "head -c $n /dev/zero | tr '\\0' o & head -c $n /dev/zero | tr '\\0' e >&2 & wait", [])?
+        let rep = run(j)
+        assert rep.outcome == .Succeeded
+        assert rep.stdout.bytes == n
+        assert rep.stderr.bytes == n
+        let out = std.sys.Fs.read(rep.stdout.path)?
+        let err = std.sys.Fs.read(rep.stderr.path)?
+        assert out[0] == 0x6f && out[n - 1] == 0x6f && !out.contains(0x65)
+        assert err[0] == 0x65 && err[n - 1] == 0x65 && !err.contains(0x6f)
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "the command sees only the environment it was given" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let j = job(b, "env", "env", [])?
+        j.env.push("BB_LISTED=yes")
+        let rep = run(j)
+        assert rep.outcome == .Succeeded
+        let names: Vec<str> = []
+        for line in std.sys.Fs.read_text(rep.stdout.path)?.lines() {
+            let name = line[0..(line.find("=") ?? line.len())].clone()
+            // The shell sets these itself.
+            if name != "PWD" && name != "SHLVL" && name != "_" && name != "OLDPWD" { names.push(name) }
+        }
+        names.sort()
+        assert names == ["BB_LISTED", "PATH"]
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "a job that exits zero and leaves a child behind ends with an empty process group" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let j = job(b, "linger", "sleep 30 & echo done", [])?
+        let rep = run(j)
+        assert rep.outcome == .Succeeded
+        // The job did not wait 30 seconds for the child that held its streams.
+        assert rep.elapsed_ns < 10000000000
+        assert std.sys.Fs.read_text(rep.stdout.path)? == "done\n"
+        assert platform.group_members(b.pgrep, rep.pid)?.len() == 0
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "a cancelled job leaves no process, no staging directory and no output" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        // The job asks for its own cancellation once its child is asleep.
+        let j = job(b, "cancel", "printf partial > out.txt; sleep 30 & : > ../cancel; wait", ["out.txt"])?
+        j.cancel_file = "${b.root}/cancel/cancel"
+        let rep = run(j)
+        assert rep.outcome == .Cancelled
+        assert rep.outputs.len() == 0
+        assert rep.elapsed_ns < 10000000000
+        assert !std.sys.Fs.exists(j.stage)?
+        assert platform.group_members(b.pgrep, rep.pid)?.len() == 0
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+// Control for the two tests above: the group check can see a process that is left.
+test "the process group check sees a live process" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let cmd = std.sys.command(b.sh)
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "sleep 30")
+        let opts = std.sys.SpawnOptions.piped()
+        opts.stdin = .Null
+        let child = std.sys.spawn_io(cmd, opts)?
+        let seen: Option<Vec<u32>> = try platform.group_members(b.pgrep, child.pid())
+        let pid = child.pid()
+        child.abort()
+        assert (seen ?? []).len() >= 1
+        assert platform.group_members(b.pgrep, pid)?.len() == 0
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}

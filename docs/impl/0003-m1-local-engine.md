@@ -180,11 +180,11 @@ Turn the runner from [INV-0005](../investigation/0005-run-and-cancel-native-tool
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Kill the process group after every job, not only on cancel
-- [ ] Capture stdout and stderr as bytes, and stream them to files when they are large
+- [x] Kill the process group after every job, not only on cancel A job that exits zero with a child asleep ends at once with an empty group
+- [x] Capture stdout and stderr as bytes, and stream them to files when they are large Both streams always go straight to files, whatever their size, so nothing is decoded and a process that outlives the command cannot hold the job on a pipe
 - [ ] Put the content digest of each tool named by absolute path into the action key, or refuse the action
-- [ ] Return outcome, exit code or signal, stream references, the staged output manifest and timing
-- [ ] Tell tool failure, infrastructure failure and user cancellation apart
+- [x] Return outcome, exit code or signal, stream references, the staged output manifest and timing
+- [x] Tell tool failure, infrastructure failure and user cancellation apart
 - [x] Keep every OS-specific call in `internal/platform`, with peak memory and process-group checks that work on Linux and on macOS `platform` holds tool lookup, the process-group membership check (`pgrep -g`, which means the same on both hosts) and peak memory (`std.perf.peak_rss_bytes`). Run on Linux only so far
 
 <!--docz:tasks:end-->

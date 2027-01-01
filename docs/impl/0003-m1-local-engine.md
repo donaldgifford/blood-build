@@ -124,10 +124,10 @@ Turn the evaluator from [INV-0003](../investigation/0003-build-the-three-action-
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Move the model, the clean evaluation and the read-replay memo into packages with no process, file or parser imports
-- [ ] Replace full-text reads with content digests
-- [ ] Keep the action definition in what identifies a memo
-- [ ] Keep a failed result from overwriting the last good memo
+- [x] Move the model, the clean evaluation and the read-replay memo into packages with no process, file or parser imports `pkg/graph` holds the model. `pkg/query` holds the memo and a session that asks its caller to observe files and run actions. The clean evaluation lives in the query tests
+- [x] Replace full-text reads with content digests
+- [x] Keep the action definition in what identifies a memo
+- [x] Keep a failed result from overwriting the last good memo Only a successful run makes a memo. A missing input or a failed run is recomputed on the next build
 - [ ] Carry the edit matrix and the optional-configuration rows over as the regression oracle
 
 <!--docz:tasks:end-->

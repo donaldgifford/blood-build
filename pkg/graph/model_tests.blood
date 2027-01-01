@@ -1,0 +1,51 @@
+namespace graph
+
+priv fn sample() -> Action {
+    Action { name: "L", inputs: [.File("a"), .File("b")], spec: "join" }
+}
+
+test "find returns the action or names the one that is missing" {
+    let g = Graph { actions: [sample()] }
+    let found = try { g.find("L")?.name } catch { f => f.show() }
+    assert found == "L"
+    let missing = try { g.find("Q")?.name } catch { f => f.show() }
+    assert missing == "unknown action Q"
+}
+
+test "a configuration target replaces the input in its slot" {
+    let a = sample()
+    a.switch = .Some(Switch { config: "cfg", slot: 1 })
+    assert a.effective_inputs(.None) == [Source.File("a"), Source.File("b")]
+    assert a.effective_inputs(.Some("d")) == [Source.File("a"), Source.File("d")]
+}
+
+test "the definition changes with the spec, the inputs and the switch" {
+    let a = sample()
+    let base = a.definition()
+    assert sample().definition() == base
+
+    let spec = sample()
+    spec.spec = "join2"
+    assert spec.definition() != base
+
+    let more = sample()
+    more.inputs.push(.Output("R"))
+    assert more.definition() != base
+
+    let switched = sample()
+    switched.switch = .Some(Switch { config: "cfg", slot: 1 })
+    assert switched.definition() != base
+}
+
+test "a file input and an output input of the same name differ" {
+    let f = Action { name: "X", inputs: [.File("a")], spec: "" }
+    let o = Action { name: "X", inputs: [.Output("a")], spec: "" }
+    assert f.definition() != o.definition()
+}
+
+test "a cycle is reported from its smallest name whichever node closes it" {
+    assert cycle_through(["L", "F"], "L") == ["F", "L", "F"]
+    assert cycle_through(["F", "L"], "F") == ["F", "L", "F"]
+    assert cycle_through(["A", "L", "F"], "L") == ["F", "L", "F"]
+    assert cycle_through([], "S") == ["S", "S"]
+}

@@ -1,0 +1,7 @@
+/// The build graph's vocabulary: actions, where their inputs come from, and graph faults.
+/// It imports no process, file or parser code.
+Package {
+    name: "graph"
+    src: "."
+    caps: []
+}

@@ -1,0 +1,174 @@
+/// One build, as a sequence of questions. The session never touches a file or starts a
+/// process: it asks its caller to observe a file or run an action, and decides from the
+/// answers which actions are still valid.
+namespace query
+
+/// The memory that outlives a build.
+pub struct Engine {
+    pub memos: Map<str, Memo>
+    /// With cutoff, a dependent stays valid when its producer ran but produced the same
+    /// bytes. Without it, any producer that ran invalidates its dependents. Leave it on:
+    /// off exists so that tests can show they notice an evaluator that does not prune.
+    pub cutoff: bool = true
+}
+
+pub fn Engine.new() -> Engine { Engine { memos: [] } }
+
+/// What a file is now. `target` is the file a configuration file names, for a file that
+/// is read as an optional configuration.
+pub struct FileNow {
+    pub digest: Option<str>
+    pub target: Option<str> = .None
+}
+
+/// What the caller reports after running an action.
+pub enum Ran {
+    /// The digest of the output.
+    Built(str)
+    /// Why the action failed.
+    Failed(str)
+}
+
+pub enum Step {
+    /// Report what this file is now with `Session.file`, then ask again.
+    Observe(str)
+    /// Run this action with these reads, report with `Session.ran`, then ask again.
+    Run { name: str, reads: Vec<Read> }
+    /// Every target has an outcome.
+    Done
+}
+
+priv struct Pending {
+    name: str
+    definition: str
+    reads: Vec<Read>
+}
+
+pub struct Session {
+    /// Actions whose bodies ran, in the order they ran.
+    pub executed: Vec<str>
+    /// Actions the session looked at, whether or not they ran.
+    pub visited: Vec<str>
+    priv targets: Vec<str>
+    priv stack: Vec<str>
+    priv files: Map<str, FileNow>
+    priv done: Map<str, Outcome>
+    priv pending: Option<Pending>
+}
+
+/// A build of `targets`, in that order. Each file is observed at most once, so the whole
+/// build sees one view of its inputs.
+pub fn Session.new(targets: Vec<str>) -> Session {
+    Session { executed: [], visited: [], targets: targets.clone(), stack: [], files: [], done: [], pending: .None }
+}
+
+pub fn Session.file(mut s: Session, path: str, move now: FileNow) {
+    if !s.files.contains(path) { s.files.insert(path.clone(), now) }
+}
+
+pub fn Session.outcome(s: Session, name: str) -> Option<Outcome> {
+    s.done.lookup(name)
+}
+
+priv fn Session.finish(mut s: Session, name: str, move outcome: Outcome) {
+    s.done.insert(name.clone(), outcome)
+    let _ = s.stack.pop() ?? ""
+    s.pending = .None
+}
+
+/// Record the result of the action the last `Step.Run` named. A success becomes the
+/// action's memo. A failure leaves the last good memo in place.
+pub fn Session.ran(mut s: Session, mut e: Engine, name: str, result: Ran) {
+    let .Some(p) = s.pending.clone() else { return }
+    if p.name != name { return }
+    s.executed.push(name.clone())
+    match result {
+        .Built(digest) => {
+            e.memos.insert(name.clone(), Memo { definition: p.definition, reads: p.reads, output: digest.clone() })
+            s.finish(name, .Built(digest.clone()))
+        }
+        .Failed(reason) => s.finish(name, .Failed(reason.clone()))
+    }
+}
+
+/// Whether a producer named in `reads` ran in this build.
+priv fn Session.producer_ran(s: Session, reads: Vec<Read>) -> bool {
+    for r in reads {
+        if r.source is .Output(dep) {
+            if s.executed.contains(dep) { return true }
+        }
+    }
+    false
+}
+
+/// What to do about the action on top of the stack.
+priv enum Move {
+    Ask(Step)
+    Descend(str)
+    Settle(Outcome)
+}
+
+priv fn Session.consider(mut s: Session, e: Engine, g: graph.Graph, name: str) -> Move fails { graph.Fault } {
+    let action = g.find(name)?
+    let reads: Vec<Read> = []
+    let target: Option<str> = .None
+    if action.switch is .Some(sw) {
+        let .Some(now) = s.files.get_view(sw.config) else { return .Ask(.Observe(sw.config.clone())) }
+        if now.digest is .Some(digest) {
+            reads.push(Read { source: .File(sw.config.clone()), seen: .Present(digest.clone()) })
+            target = now.target.clone()
+        } else {
+            reads.push(Read { source: .File(sw.config.clone()), seen: .Absent })
+        }
+    }
+    for source in action.effective_inputs(target) {
+        match source {
+            .File(path) => {
+                let .Some(now) = s.files.get_view(path) else { return .Ask(.Observe(path.clone())) }
+                let .Some(digest) = now.digest.clone() else { return .Settle(.Missing(path.clone())) }
+                reads.push(Read { source: source.clone(), seen: .Present(digest) })
+            }
+            .Output(dep) => {
+                let .Some(outcome) = s.done.lookup(dep) else {
+                    if s.stack.contains(dep) { fail graph.Fault.Cycle(graph.cycle_through(s.stack, dep)) }
+                    return .Descend(dep.clone())
+                }
+                let .Built(digest) = outcome else { return .Settle(outcome) }
+                reads.push(Read { source: source.clone(), seen: .Present(digest.clone()) })
+            }
+        }
+    }
+    let definition = action.definition()
+    if e.memos.get_view(name) is .Some(memo) {
+        if memo.definition == definition && memo.reads == reads {
+            if e.cutoff || !s.producer_ran(reads) { return .Settle(.Built(memo.output.clone())) }
+        }
+    }
+    s.pending = .Some(Pending { name: name.clone(), definition, reads: reads.clone() })
+    .Ask(.Run { name: name.clone(), reads })
+}
+
+/// The next thing the caller must do. Asking again without answering repeats the question.
+pub fn Session.next(mut s: Session, e: Engine, g: graph.Graph) -> Step fails { graph.Fault } {
+    loop {
+        if s.stack.len() == 0 {
+            let started = for t in s.targets.clone() {
+                if !s.done.contains(t) {
+                    s.stack.push(t.clone())
+                    s.visited.push(t.clone())
+                    break true
+                }
+            } else { false }
+            if !started { return .Done }
+        }
+        let name = s.stack[s.stack.len() - 1].clone()
+        match s.consider(e, g, name)? {
+            .Ask(step) => return step
+            .Descend(dep) => {
+                s.stack.push(dep.clone())
+                s.visited.push(dep.clone())
+            }
+            .Settle(outcome) => s.finish(name, outcome)
+        }
+    }
+}

@@ -15,6 +15,8 @@ and a link.
 | Compile | `main.c`, `gen/greeting.h` | `obj/main.o` |
 | Link | `obj/main.o` | `bin/hello` |
 
+`bb.json` is the manifest `bb build` reads.
+
 `expected/outputs.tsv` is the expected output manifest: one row per output,
 with its path, whether it is executable, and the file under `expected/` its
 bytes must equal. A `-` means the bytes depend on the host C compiler, so only

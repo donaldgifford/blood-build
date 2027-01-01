@@ -10,6 +10,12 @@ plan is [IMPL-0003](../docs/impl/0003-m1-local-engine.md). The layout follows
 | `query` | The read-replay memo and the build session that decides what is still valid | `graph` |
 | `cas` | Blobs named by the BLAKE3 digest of their bytes, and the fault hooks at publication boundaries | Nothing |
 | `cache` | The result index: one record per action key, holding what the action read and produced | `cas`, `graph`, `query` |
+| `executor` | Runs one command in a staging directory and reports how it ended | `cas` |
+| `scheduler` | The ready list with CPU and memory reservations | Nothing |
+| `workspace` | Path identity, the manifest, and the view of input files | `cas`, `graph` |
+
+`cmd/bb` joins them into the `bb` command. `internal/platform` holds what
+differs between hosts. `internal/storetest` is a test program.
 
 ## How a build is evaluated
 
@@ -19,7 +25,8 @@ plan is [IMPL-0003](../docs/impl/0003-m1-local-engine.md). The layout follows
 | Step | The caller |
 | ---- | ---------- |
 | `Observe(path)` | Reports the file's digest, or that it is absent, with `file` |
-| `Run { name, reads }` | Runs the action and reports the output digest or the failure with `ran` |
+| `Run { name, reads }` | Runs the action and reports the output digest or the failure with `ran`. It may ask again first, to get other work that does not need this action |
+| `Wait` | Reports an action that is running before it asks again |
 | `Done` | Reads each target's result with `outcome` |
 
 `query.Engine` holds the memos between builds. A memo records the action's
@@ -55,3 +62,39 @@ file is created. A stored blob is never linked into a workspace.
 
 `BB_FAULT=point:action` makes a process kill itself at a named boundary.
 `BB_PAUSE=point:action:FILE` makes it wait there. Both do nothing when unset.
+
+## How a command is run
+
+`executor.run` takes a command, its whole environment, a staging directory and
+the outputs it must make. It reports one of four outcomes, and a caller treats
+them differently:
+
+| Outcome | Meaning | The staging directory |
+| ------- | ------- | --------------------- |
+| `Succeeded` | Exit 0 and every declared output exists | Kept for the caller to publish from, then removed with `discard` |
+| `ToolFailed` | A non-zero exit, a signal, or a missing output | Removed |
+| `Cancelled` | The cancel file appeared | Removed |
+| `Infrastructure` | The engine could not start the command or handle its files | Removed |
+
+The process group is killed after every job, so a command that exits 0 cannot
+leave a child behind. Both streams go straight to files as bytes. A program
+must be named by absolute path, and `spec_of` puts its content digest in the
+action's definition.
+
+## How `bb build` joins the parts
+
+Workers share one lock over the session and the pool. Each worker, with the
+lock held, answers the session's questions until there is a command to run:
+
+1. A file question is answered from `workspace.View`.
+2. An action is looked up in `cache.Index` by its definition and reads. A
+   record with an intact blob answers it, and the output is put in the
+   workspace if it is not already there.
+3. Otherwise the action goes to `scheduler.Pool` and starts when its
+   reservation fits.
+
+Without the lock, the worker stages the inputs, runs the command, then
+publishes in the order INV-0004 proved: the blob, the record, the workspace.
+
+The exit tests of M1 and what they exclude are in
+[tests/m1/README.md](../tests/m1/README.md).

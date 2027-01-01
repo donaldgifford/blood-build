@@ -71,6 +71,11 @@ blood-api-diff version=blood_version:
     @test -f docs/blood/{{version}}/api-diff.txt || tools/blood-docs/sync.sh {{version}}
     @cat docs/blood/{{version}}/UPGRADE.md docs/blood/{{version}}/api-diff.txt
 
+# Install the compiler workspace.blood pins, checked against tools/blood-toolchain/SHA256SUMS
+[group('blood')]
+blood-install:
+    @tools/blood-toolchain/install.sh
+
 # Where the gate keeps its compiler store: outside the repository, so no .blood/ lands beside sources
 blood_db := env("BLOOD_GATE_DB", cache_directory() / "blood-build" / "db")
 

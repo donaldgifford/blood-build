@@ -98,7 +98,7 @@ The first engine code needs a workspace to live in and a gate that runs it. CI l
 - [x] Pin the compiler there with `toolchain: "0.0.29"`, so that the gate does not depend on the `blood` on PATH
 - [x] Add `just test` and `just blood-check`, each passing a scratch `--db`, and make `just check` run them
 - [ ] Install the pinned compiler in CI with `blood toolchain install`, and run the gate there. The automatic download refuses to run in CI unless `BLOOD_TOOLCHAIN_AUTO=1` is set
-- [ ] Find out whether `blood toolchain install` verifies a checksum. If it does not, keep the verified download that `spikes/lib.sh` does against `seed.json`
+- [x] Find out whether `blood toolchain install` verifies a checksum. If it does not, keep the verified download that `spikes/lib.sh` does against `seed.json` It does: it checks the archive against the `SHA256SUMS.txt` of the same release and fails closed. That file is not pinned by this repository, and CI has no `blood` to run the command with, so `tools/blood-toolchain/install.sh` keeps the verified download against hashes committed in `tools/blood-toolchain/SHA256SUMS`
 - [ ] Add a `fixtures/` directory with the generator, C source and expected output manifest the demonstration builds
 - [ ] Confirm that the pin resolves on both hosts: Linux x86-64 and macOS arm64
 - [ ] Add a CI job on the hosted `macos-latest` runner that runs the same gate

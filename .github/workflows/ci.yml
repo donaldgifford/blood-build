@@ -35,3 +35,29 @@ jobs:
 
       - name: Lint markdown, YAML, workflows and docz documents
         run: just lint
+
+  blood:
+    name: Blood gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up mise
+        uses: jdx/mise-action@v4
+        with:
+          experimental: true
+
+      - name: Install the pinned Blood compiler
+        run: tools/blood-toolchain/install.sh --print-bin >> "${GITHUB_PATH}"
+
+      - name: Show the toolchain
+        run: |
+          blood --version
+          clang --version
+
+      - name: Check, lint and test every workspace member
+        run: just blood-check test

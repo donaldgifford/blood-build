@@ -148,11 +148,13 @@ priv fn copy_to(src: std.os.Fd, path: str, mode: u32) needs { std.sys.Fs } fails
 /// Make `dest` hold the blob's bytes with the given executable bit, by copy. The store's
 /// own file is never linked into a workspace, so nothing a tool does to `dest` can change
 /// it. Returns true when `dest` had to be written.
-pub fn Store.materialize(s: Store, digest: str, dest: str, executable: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn Store.materialize(s: Store, digest: str, dest: str, executable: bool) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     if std.sys.Fs.exists(dest)? {
         if hash_file(dest)? == digest && is_executable(dest)? == executable { return false }
     }
-    let tmp = "$dest.bb-tmp"
+    // The name holds the process id, so two builds that write the same output do not
+    // share a temporary file.
+    let tmp = "$dest.bb-tmp-${std.sys.Process.pid()}"
     if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
     let mode: u32 = if executable { 0o755 } else { 0o644 }
     let src = std.sys.Fs.open(s.blob(digest), .Read)?

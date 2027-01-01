@@ -61,3 +61,8 @@ jobs:
 
       - name: Check, lint and test every workspace member
         run: just blood-check test
+
+      # The runner script has only been run on Linux so far.
+      - name: Run the recovery matrix
+        if: runner.os == 'Linux'
+        run: just test-recovery

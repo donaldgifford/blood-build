@@ -99,9 +99,19 @@ test:
     fi
     blood --db "{{blood_db}}" test --all-reaching
 
+# Where the gate builds test programs and keeps their scratch state: outside the repository
+blood_scratch := env("BLOOD_GATE_SCRATCH", cache_directory() / "blood-build" / "scratch")
+
+# Run the INV-0004 recovery matrix against the store packages: kills at every publication boundary
+[group('blood')]
+test-recovery:
+    @mkdir -p "{{blood_scratch}}/bin"
+    @blood --db "{{blood_db}}" build storetest.main -o "{{blood_scratch}}/bin/storetest"
+    @tests/recovery/run.sh "{{blood_scratch}}/bin/storetest" "{{blood_scratch}}/recovery"
+
 # ─── Composite gates ────────────────────────────────────────────────
 
 # Pre-commit gate
 [group('gate')]
-check: lint blood-check test
+check: lint blood-check test test-recovery
     @echo "✓ Pre-commit checks passed"

@@ -152,8 +152,8 @@ Turn the store from [INV-0004](../investigation/0004-recover-a-persistent-build-
 #### Tasks
 
 - [x] Keep the publication order: temporary file, sync, rename to digest, manifest under a lock, materialize by copy
-- [ ] Persist the read-replay memo, including absent reads and the optional configuration
-- [ ] Record output modes and executable bits in the manifest
+- [x] Persist the read-replay memo, including absent reads and the optional configuration A record holds the action's definition and every read, absent ones included, and is keyed by their digest. A hit needs a whole record whose subject hashes to its key
+- [x] Record output modes and executable bits in the manifest
 - [ ] Name the I/O errors each catch arm expects. `blood lint` reported 13 findings in the spike
 - [ ] Decide on directory syncs and add a fault that models power loss
 - [ ] Measure the cost of verifying a blob on every hit and choose when to verify

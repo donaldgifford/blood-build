@@ -1,0 +1,86 @@
+namespace cache
+
+priv fn scratch() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.r#test.TempDir.with_prefix("bb-cache")?.keep()
+}
+
+priv fn reads() -> Vec<query.Read> {
+    [
+        query.Read { source: .File("cfg"), seen: .Absent }
+        query.Read { source: .File("a"), seen: .Present(cas.hash_bytes(std.bytes.of_str("A\n"))) }
+        query.Read { source: .Output("L"), seen: .Present(cas.hash_bytes(std.bytes.of_str("AB"))) }
+    ]
+}
+
+test "the subject changes when an absent file appears" {
+    let base = subject_of("def", reads())
+    assert subject_of("def", reads()) == base
+    assert subject_of("def2", reads()) != base
+
+    let appeared = reads()
+    appeared[0] = query.Read { source: .File("cfg"), seen: .Present(cas.hash_bytes(std.bytes.of_str("d\n"))) }
+    assert subject_of("def", appeared) != base
+
+    let fewer = reads()
+    let _ = fewer.pop() ?? query.Read { source: .File(""), seen: .Absent }
+    assert subject_of("def", fewer) != base
+}
+
+test "a record is read back with its executable bit" {
+    let subject = subject_of("def", reads())
+    let key = key_of(subject)
+    let digest = cas.hash_bytes(std.bytes.of_str("out"))
+    let plain = encode(subject, Output { digest: digest.clone() })
+    assert decode(key, std.bytes.of_str(plain)) == .Some(Output { digest: digest.clone() })
+    let tool = encode(subject, Output { digest: digest.clone(), executable: true })
+    assert decode(key, std.bytes.of_str(tool)) == .Some(Output { digest, executable: true })
+}
+
+test "every truncation of a record is no record" {
+    let subject = subject_of("def", reads())
+    let key = key_of(subject)
+    let bytes = std.bytes.of_str(encode(subject, Output { digest: cas.hash_bytes(std.bytes.of_str("out")) }))
+    for n in 0..bytes.len() {
+        assert decode(key, bytes.view_of()[0..n]) is .None
+    }
+    assert decode(key, bytes) is .Some(_)
+}
+
+test "a record is not accepted under another key" {
+    let subject = subject_of("def", reads())
+    let other = key_of(subject_of("def2", reads()))
+    let text = encode(subject, Output { digest: cas.hash_bytes(std.bytes.of_str("out")) })
+    assert decode(other, std.bytes.of_str(text)) is .None
+    assert decode(key_of(subject), std.bytes.of_str("bb.result.v1 garbage")) is .None
+    assert decode(key_of(subject), std.bytes.of_str("")) is .None
+}
+
+test "the first committed output is kept while its blob is intact" {
+    provide { std.sys.Host } {
+        let root = scratch()?
+        let store = cas.Store { root: "$root/cas" }
+        let index = Index { root: "$root/meta" }
+        store.prepare()?
+        index.prepare()?
+        let subject = subject_of("def", reads())
+        let key = key_of(subject)
+        assert index.lookup(key)? is .None
+
+        let first = Output { digest: store.install("t", .Bytes(std.bytes.of_str("one")))? }
+        assert index.commit(store, "t", subject, first)? is .Written
+        assert index.lookup(key)? == .Some(first.clone())
+        assert index.commit(store, "t", subject, first)? is .Written
+
+        let second = Output { digest: store.install("t", .Bytes(std.bytes.of_str("two")))? }
+        assert index.commit(store, "t", subject, second)? is .Conflict(_)
+        assert index.lookup(key)? == .Some(first.clone())
+
+        // Once the kept blob is gone, the record no longer wins.
+        std.sys.Fs.remove(store.blob(first.digest))?
+        assert index.commit(store, "t", subject, second)? is .Written
+        assert index.lookup(key)? == .Some(second.clone())
+        assert index.keys()? == [key]
+        assert index.sweep()? == 0
+        std.sys.Fs.remove_tree(root)?
+    }
+}

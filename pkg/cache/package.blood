@@ -1,0 +1,12 @@
+/// The result index: for each action key, the record of what the action read and what it
+/// produced.
+Package {
+    name: "cache"
+    src: "."
+    deps: [
+        Dep { name: "cas", caps: [.Fs, .Env, .Process, .Clock] }
+        Dep { name: "graph" }
+        Dep { name: "query" }
+    ]
+    caps: [.Fs, .Env, .Process, .Clock]
+}

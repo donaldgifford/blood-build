@@ -50,6 +50,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - *(pkg)* Describe the store, the index and how they are tested
 - *(m1)* Publish hosts, exclusions, the recipe and conditions
 - Describe the engine as it now is
+- *(impl)* Record the first CI run and complete IMPL-0003
 
 ### Performance
 

@@ -301,11 +301,36 @@ priv fn watch(p: Plan, state: std.sync.Mutex<State>, signals: std.sys.SignalWatc
     }
 }
 
+/// Whether a process with this id exists.
+priv fn alive(pid: u64) -> bool needs { std.sys.Process } {
+    match try std.sys.Process.kill(pid, 0) {
+        .Ok(_) => true
+        // Not being allowed to signal a process still means it is there.
+        .Err(e) => e.code != std.os.ESRCH
+    }
+}
+
+/// Remove the staging directories of builds that were killed. A staging directory ends
+/// in the id of the process that made it, and a build that is still running keeps its own.
+priv fn sweep_stages(dir: str) -> u64 needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let removed: u64 = 0
+    for entry in std.sys.Fs.list(dir)? {
+        let parts = entry.name.split(".")
+        let pid: Option<u64> = try std.num.parse_u64(parts[parts.len() - 1])
+        let .Some(owner) = pid else { continue }
+        if owner == std.sys.Process.pid().to_u64() || alive(owner) { continue }
+        std.sys.Fs.remove_tree("$dir/${entry.name}")?
+        removed += 1
+    }
+    removed
+}
+
 /// Build the plan's targets.
 pub fn build(p: Plan) -> Summary needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { std.sys.IoError } {
     p.store.prepare()?
     p.index.prepare()?
     std.sys.Fs.make_dir_all("${p.state}/stage")?
+    let _ = sweep_stages("${p.state}/stage")?
     let record = "name\tpath\tdigest\n"
     for t in p.tools {
         say("bb: host tool ${t.name} is ${t.path}, digest ${t.digest[0..12]}. It is a local dependency: this build is not hermetic.")

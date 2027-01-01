@@ -1,0 +1,17 @@
+/// The `bb` command.
+Package {
+    name: "bb"
+    src: "."
+    entry: "bb.main"
+    deps: [
+        Dep { name: "cas", caps: [.Fs, .Env, .Process, .Clock] }
+        Dep { name: "cache", caps: [.Fs, .Env, .Process, .Clock] }
+        Dep { name: "executor", caps: [.Fs, .Env, .Process, .Clock] }
+        Dep { name: "graph" }
+        Dep { name: "platform", caps: [.Fs, .Process] }
+        Dep { name: "query" }
+        Dep { name: "scheduler" }
+        Dep { name: "workspace", caps: [.Fs, .Env, .Process, .Clock] }
+    ]
+    caps: [.Stdio, .Fs, .Env, .Process, .Clock, .Scheduler]
+}

@@ -1,0 +1,126 @@
+namespace bb
+
+priv const USAGE: str = """
+usage: bb build [-C DIR] [--store DIR] [--jobs N] [--memory-mb N] [--keys] [TARGET...]
+
+Build the actions that bb.json declares. A TARGET is an action's name or its
+output path. With no TARGET, every action is built.
+
+  -C DIR          the workspace. The default is the current directory
+  --store DIR     where results are kept. The default is .bb in the workspace
+  --jobs N        how many CPUs actions may reserve. The default is every CPU
+  --memory-mb N   how much memory actions may reserve. The default is no limit
+  --keys          print each action's key
+
+exit status: 0 built, 1 an action failed or an input is missing, 2 the command
+line or the manifest cannot be used, 3 the engine failed, 130 cancelled
+"""
+
+priv enum Parsed {
+    Build(Options)
+    Help
+    Bad(str)
+}
+
+priv fn number(flag: str, text: str) -> u64 fails { Unusable } {
+    let n: Option<u64> = try std.num.parse_u64(text)
+    n ?? { fail Unusable { why: "$flag takes a number, not $text" } }
+}
+
+priv fn parse_build(args: Vec<str>) -> Options fails { Unusable } {
+    let o = Options {}
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == "--keys" {
+            o.keys = true
+            continue
+        }
+        if a == "-C" || a == "--store" || a == "--jobs" || a == "--memory-mb" {
+            if i >= args.len() { fail Unusable { why: "$a takes a value" } }
+            let v = args[i].clone()
+            i += 1
+            if a == "-C" { o.workspace = v }
+            else if a == "--store" { o.store = v }
+            else if a == "--jobs" {
+                o.jobs = number(a, v)?
+                if o.jobs == 0 { fail Unusable { why: "--jobs takes a number above zero" } }
+            } else { o.memory_mb = number(a, v)? }
+            continue
+        }
+        if a.starts_with("-") { fail Unusable { why: "unknown option $a" } }
+        o.targets.push(a)
+    }
+    o
+}
+
+priv fn parse(args: Vec<str>) -> Parsed {
+    if args.len() == 0 { return .Bad("no command") }
+    if args[0] == "help" || args[0] == "--help" || args[0] == "-h" { return .Help }
+    if args[0] != "build" { return .Bad("unknown command ${args[0]}") }
+    match try parse_build(args) {
+        .Ok(o) => .Build(o)
+        .Err(u) => .Bad(u.why)
+    }
+}
+
+priv fn run_build(o: Options) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    let plan = match try prepare(o) {
+        .Ok(p) => p
+        .Err(u) => {
+            std.sys.Stdio.eprintln("bb: ${u.why}")
+            return EXIT_USAGE
+        }
+    }
+    let total = plan.units.len()
+    let summary = match try build(plan) {
+        .Ok(s) => s
+        .Err(e) => {
+            std.sys.Stdio.eprintln("bb: ${std.text.show(e.kind)} at ${e.path}")
+            return EXIT_BROKEN
+        }
+    }
+    for path in summary.missing { std.sys.Stdio.eprintln("bb: the input $path is missing") }
+    let line = "bb: $total actions, ${summary.ran} ran, ${summary.hits} from the store"
+    match summary.stop {
+        .Some(.Cancelled) => {
+            std.sys.Stdio.eprintln("$line, cancelled")
+            EXIT_CANCELLED
+        }
+        .Some(.Broken(why)) => {
+            std.sys.Stdio.eprintln("bb: $why")
+            std.sys.Stdio.eprintln("$line, stopped by an engine failure")
+            EXIT_BROKEN
+        }
+        .Some(.Failed) => {
+            std.sys.Stdio.eprintln("$line, failed")
+            EXIT_FAILED
+        }
+        .None => {
+            if summary.missing.len() != 0 {
+                std.sys.Stdio.eprintln("$line, failed")
+                return EXIT_FAILED
+            }
+            std.sys.Stdio.write_out("$line\n") catch { std.sys.IoError { .. } => return EXIT_BROKEN }
+            EXIT_OK
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        match parse(std.os.args()) {
+            .Help => {
+                std.sys.Stdio.write_out("$USAGE\n") catch { std.sys.IoError { .. } => return EXIT_BROKEN }
+                EXIT_OK
+            }
+            .Bad(why) => {
+                std.sys.Stdio.eprintln("bb: $why")
+                std.sys.Stdio.eprintln(USAGE)
+                EXIT_USAGE
+            }
+            .Build(o) => provide { std.tasks.PoolTasks } { run_build(o) }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+/// What differs between hosts: finding a tool, a process group's members, peak memory.
+/// Engine packages call these instead of naming a host interface themselves.
+Package {
+    name: "platform"
+    src: "."
+    caps: [.Fs, .Process]
+}

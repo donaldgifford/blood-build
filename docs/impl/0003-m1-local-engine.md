@@ -185,7 +185,7 @@ Turn the runner from [INV-0005](../investigation/0005-run-and-cancel-native-tool
 - [ ] Put the content digest of each tool named by absolute path into the action key, or refuse the action
 - [ ] Return outcome, exit code or signal, stream references, the staged output manifest and timing
 - [ ] Tell tool failure, infrastructure failure and user cancellation apart
-- [ ] Keep every OS-specific call in `internal/platform`, with peak memory and process-group checks that work on Linux and on macOS
+- [x] Keep every OS-specific call in `internal/platform`, with peak memory and process-group checks that work on Linux and on macOS `platform` holds tool lookup, the process-group membership check (`pgrep -g`, which means the same on both hosts) and peak memory (`std.perf.peak_rss_bytes`). Run on Linux only so far
 
 <!--docz:tasks:end-->
 

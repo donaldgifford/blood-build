@@ -13,8 +13,8 @@ pub fn View.at(v: View, id: str) -> str { "${v.root}/$id" }
 /// What the file is now, or nothing when there is no file of that name.
 pub fn View.observe(v: View, id: str) -> Option<Sealed> needs { std.sys.Fs } fails { std.sys.IoError } {
     let full = v.at(id)
-    if !std.sys.Fs.exists(full)? { return .None }
-    let st = std.sys.Fs.stat(full)?
+    // An input may be a link. The build reads the file it leads to.
+    let .Some(st) = cas.real_stat(full) else { return .None }
     if st.kind != .File { return .None }
     .Some(Sealed { digest: cas.hash_file(full)?, executable: (st.mode & 0o111) != 0 })
 }
@@ -23,7 +23,7 @@ pub fn View.observe(v: View, id: str) -> Option<Sealed> needs { std.sys.Fs } fai
 /// build observed: the file changed after the build looked at it, and the copy is
 /// removed.
 pub fn View.place(v: View, id: str, seen: Sealed, dest: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let _ = std.sys.Fs.copy_file(v.at(id), dest)?
+    let _ = std.sys.Fs.copy_file(std.path.resolve(v.at(id))?, dest)?
     let st = std.sys.Fs.stat(dest)?
     let same = cas.hash_file(dest)? == seen.digest && ((st.mode & 0o111) != 0) == seen.executable
     if !same { std.sys.Fs.remove(dest)? }

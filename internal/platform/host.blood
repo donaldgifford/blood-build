@@ -7,13 +7,18 @@ pub fn peak_rss_kb() -> Option<u64> {
     .Some(bytes / 1024)
 }
 
-/// The first file named `name` in the directories of a `PATH`-style list.
-pub fn find_tool(name: str, path: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+/// The first file named `name` in the directories of a `PATH`-style list. The answer is
+/// the path as the list spells it. A link to a file counts: many hosts keep their tools
+/// behind links, and a program can behave by the name it is run as.
+pub fn find_tool(name: str, path: str) -> Option<str> needs { std.sys.Fs } {
     for dir in path.split(":") {
         if dir == "" { continue }
         let candidate = "$dir/$name"
-        if std.sys.Fs.exists(candidate)? {
-            if std.sys.Fs.stat(candidate)?.kind == .File { return .Some(candidate) }
+        // `stat` describes a link itself, so look at what the name leads to.
+        let real: Option<str> = try std.path.resolve(candidate)
+        let st: Option<std.sys.Stat> = try std.sys.Fs.stat(real ?? candidate)
+        if st is .Some(found) {
+            if found.kind == .File { return .Some(candidate) }
         }
     }
     .None
@@ -33,4 +38,16 @@ pub fn group_members(pgrep: str, pgid: u32) -> Vec<u32> needs { std.sys.Process 
         if line.trim() != "" { pids.push(std.num.parse_u64(line.trim())?.to_u32()) }
     }
     pids
+}
+
+/// How many CPUs the host has online, or 1 when it will not say. `getconf` is the
+/// absolute path of that tool, which answers the same question on Linux and on macOS.
+pub fn cpu_count(getconf: str) -> u64 needs { std.sys.Process } {
+    let cmd = std.sys.command(getconf)
+    std.sys.arg(mut cmd, "_NPROCESSORS_ONLN")
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    let text: Option<str> = try { std.sys.spawn_io(cmd, opts)?.close()?.stdout }
+    let n: Option<u64> = try std.num.parse_u64((text ?? "").trim())
+    std.num.max(n ?? 1, 1)
 }

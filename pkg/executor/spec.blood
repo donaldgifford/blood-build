@@ -29,8 +29,7 @@ pub fn spec_of(argv: Vec<str>, env: Vec<str>) -> str needs { std.sys.Fs } fails 
         out.push("a")
         put(mut out, arg)
         if !arg.starts_with("/") { continue }
-        let is_file = if std.sys.Fs.exists(arg)? { std.sys.Fs.stat(arg)?.kind == .File } else { false }
-        if is_file {
+        if cas.is_file(arg) {
             out.push("t")
             put(mut out, cas.hash_file(arg)?)
         } else if i == 0 {

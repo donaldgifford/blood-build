@@ -11,8 +11,8 @@ priv fn bench() -> Bench needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoErr
     let path = std.sys.Env.var("PATH") ?? ""
     Bench {
         root: std.r#test.TempDir.with_prefix("bb-exec")?.keep()
-        sh: platform.find_tool("sh", path)? ?? "/bin/sh"
-        pgrep: platform.find_tool("pgrep", path)? ?? "/usr/bin/pgrep"
+        sh: platform.find_tool("sh", path) ?? ""
+        pgrep: platform.find_tool("pgrep", path) ?? ""
         path: path.clone()
     }
 }
@@ -221,6 +221,24 @@ test "a tool that is not named by absolute path is refused" {
         std.sys.write_text("${b.root}/real", "x")?
         let real: Option<str> = try spec_of(["${b.root}/real"], [])
         assert real is .Some(_)
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "a tool behind a link is found and its target's bytes are in the command's text" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        assert b.sh != "" && b.pgrep != ""
+        std.sys.Fs.make_dir_all("${b.root}/bin")?
+        std.sys.write_text("${b.root}/real-one", "one")?
+        std.sys.write_text("${b.root}/real-two", "two")?
+        std.sys.Fs.symlink("${b.root}/real-one", "${b.root}/bin/tool")?
+        assert platform.find_tool("tool", "/nonexistent:${b.root}/bin") == .Some("${b.root}/bin/tool")
+        assert platform.find_tool("absent", "${b.root}/bin") is .None
+        let first = spec_of(["${b.root}/bin/tool"], [])?
+        std.sys.Fs.remove("${b.root}/bin/tool")?
+        std.sys.Fs.symlink("${b.root}/real-two", "${b.root}/bin/tool")?
+        assert spec_of(["${b.root}/bin/tool"], [])? != first
         std.sys.Fs.remove_tree(b.root)?
     }
 }

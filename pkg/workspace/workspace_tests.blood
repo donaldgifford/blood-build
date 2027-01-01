@@ -51,3 +51,21 @@ test "the view hands an action only the bytes the build observed" {
         std.sys.Fs.remove_tree(root)?
     }
 }
+
+test "an input that is a link is read through" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("bb-ws")?.keep()
+        let v = View { root: "$root/ws" }
+        std.sys.Fs.make_dir_all("$root/ws")?
+        std.sys.write_text("$root/real.c", "real")?
+        std.sys.Fs.symlink("$root/real.c", "$root/ws/a.c")?
+        std.sys.Fs.symlink("$root/nowhere", "$root/ws/dangling.c")?
+        let seen = v.observe("a.c")? ?? Sealed { digest: "" }
+        assert seen == Sealed { digest: cas.hash_bytes(std.bytes.of_str("real")) }
+        assert v.observe("dangling.c")? is .None
+        assert v.place("a.c", seen, "$root/copy.c")?
+        assert std.sys.Fs.stat("$root/copy.c")?.kind == .File
+        assert std.sys.Fs.read_text("$root/copy.c")? == "real"
+        std.sys.Fs.remove_tree(root)?
+    }
+}

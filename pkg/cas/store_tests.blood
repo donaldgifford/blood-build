@@ -1,0 +1,97 @@
+namespace cas
+
+/// A scratch directory. A passing test removes it. A failing test leaves it to be read.
+priv fn scratch() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.r#test.TempDir.with_prefix("bb-cas")?.keep()
+}
+
+priv fn open(root: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = Store { root: "$root/cas" }
+    s.prepare()?
+    s
+}
+
+test "a blob is stored under the digest of its bytes" {
+    provide { std.sys.Host } {
+        let root = scratch()?
+        let s = open(root)?
+        let digest = s.install("t", .Bytes(std.bytes.of_str("hello")))?
+        assert digest == hash_bytes(std.bytes.of_str("hello"))
+        assert hash_file(s.blob(digest))? == digest
+        assert s.intact(digest)?
+        assert s.sweep()? == 0
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "a file body is copied in chunks and hashes the same as its bytes" {
+    provide { std.sys.Host } {
+        let root = scratch()?
+        let s = open(root)?
+        let big = ""
+        for _ in 0..20000 { big.push("0123456789abcdef") }
+        std.sys.write_text("$root/big", big)?
+        let digest = s.install("t", .File("$root/big"))?
+        assert digest == hash_bytes(std.bytes.of_str(big))
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "a blob with other bytes is not intact and is removed" {
+    provide { std.sys.Host } {
+        let root = scratch()?
+        let s = open(root)?
+        let digest = s.install("t", .Bytes(std.bytes.of_str("hello")))?
+        std.sys.write_text(s.blob(digest), "jello")?
+        assert !s.intact(digest)?
+        assert !std.sys.Fs.exists(s.blob(digest))?
+        assert !s.intact(digest)?
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "materialize copies the bytes and sets the executable bit" {
+    provide { std.sys.Host } {
+        let root = scratch()?
+        let s = open(root)?
+        let digest = s.install("t", .Bytes(std.bytes.of_str("#!/bin/sh\n")))?
+        assert s.materialize(digest, "$root/tool", true)?
+        assert is_executable("$root/tool")?
+        assert hash_file("$root/tool")? == digest
+        assert !s.materialize(digest, "$root/tool", true)?
+
+        // The same bytes without the bit are a different output.
+        assert s.materialize(digest, "$root/tool", false)?
+        assert !is_executable("$root/tool")?
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "changing a materialized copy leaves the blob alone and is repaired" {
+    provide { std.sys.Host } {
+        let root = scratch()?
+        let s = open(root)?
+        let digest = s.install("t", .Bytes(std.bytes.of_str("out")))?
+        assert s.materialize(digest, "$root/out", false)?
+        std.sys.write_text("$root/out", "tampered")?
+        assert s.intact(digest)?
+        assert s.materialize(digest, "$root/out", false)?
+        assert hash_file("$root/out")? == digest
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "drop_unreferenced keeps only the live blobs" {
+    provide { std.sys.Host } {
+        let root = scratch()?
+        let s = open(root)?
+        let keep = s.install("t", .Bytes(std.bytes.of_str("keep")))?
+        let drop = s.install("t", .Bytes(std.bytes.of_str("drop")))?
+        let live: Set<str> = []
+        let _ = live.insert(keep.clone())
+        assert s.drop_unreferenced(live)? == 1
+        assert s.intact(keep)?
+        assert !s.intact(drop)?
+        std.sys.Fs.remove_tree(root)?
+    }
+}

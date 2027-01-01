@@ -151,7 +151,7 @@ Turn the store from [INV-0004](../investigation/0004-recover-a-persistent-build-
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Keep the publication order: temporary file, sync, rename to digest, manifest under a lock, materialize by copy
+- [x] Keep the publication order: temporary file, sync, rename to digest, manifest under a lock, materialize by copy
 - [ ] Persist the read-replay memo, including absent reads and the optional configuration
 - [ ] Record output modes and executable bits in the manifest
 - [ ] Name the I/O errors each catch arm expects. `blood lint` reported 13 findings in the spike

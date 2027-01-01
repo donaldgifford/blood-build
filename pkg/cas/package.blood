@@ -1,0 +1,6 @@
+/// Immutable artifact storage: blobs named by the BLAKE3 digest of their bytes.
+Package {
+    name: "cas"
+    src: "."
+    caps: [.Fs, .Env, .Process, .Clock]
+}

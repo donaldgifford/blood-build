@@ -27,7 +27,7 @@ One host has run the spikes. Nothing else is supported yet.
 
 | Host | State |
 | ---- | ----- |
-| Linux x86-64, NixOS, kernel 6.18, btrfs | All seven pass, on 2026-12-30 |
+| Linux x86-64, NixOS, kernel 6.18, btrfs | All seven pass, on 2026-12-30 and again on 2026-12-31 |
 | Other Linux distributions | Not tried |
 | macOS on Apple silicon | Not tried. It is a supported host for M1. The runners download the Linux seed and use Linux interfaces, so they need porting first |
 | Windows, other architectures | Not tried |
@@ -84,13 +84,23 @@ The pins:
 
 | Input | Value |
 | ----- | ----- |
-| Upstream Blood revision | `7be318d35b54b3aa3c11fc0e2386181ccc1b8014` |
-| Seed | v0.0.28, linux-x86_64, SHA-256 `6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b` |
+| Upstream Blood revision | `002958b7df8be248485b094495c78d8146795f32` |
+| Seed | v0.0.29, linux-x86_64, SHA-256 `9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083` |
 | Bazel, for INV-0007 | 9.2.0, from `inv-0007/fixture/.bazelversion` |
 
 INV-0007 builds its replayer from three places: `inv-0007/replay/`,
 `inv-0004/pstore/store.blood` and `inv-0005/runner/job.blood`. A change to
 either of the last two changes INV-0007.
+
+## Reruns
+
+The result records and the files in `results/` are from the first run. A rerun
+after a pin change is listed here.
+
+| Date | Upstream revision | Seed | Result |
+| ---- | ----------------- | ---- | ------ |
+| 2026-12-30 | `7be318d3` | v0.0.28 | All seven pass. This is the run the records describe |
+| 2026-12-31 | `002958b7` | v0.0.29 | All seven pass with no change to a runner or a package. Row counts and lint findings are the same |
 
 ## Benchmark conditions
 

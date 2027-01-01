@@ -31,7 +31,7 @@ just check   # the pre-commit gate; today it is the same as lint
 
 Blood is pre-alpha and breaks between releases with no compatibility layer.
 
-- The documents pin upstream revision `7be318d35b54b3aa3c11fc0e2386181ccc1b8014`, which names seed v0.0.28. The `blood` on PATH may be a different version. Check with `blood --version` before trusting a pattern or a doc.
+- The spike runners pin upstream revision `002958b7df8be248485b094495c78d8146795f32`, which names seed v0.0.29. The investigation records were written against `7be318d35b54b3aa3c11fc0e2386181ccc1b8014` and seed v0.0.28, and say so. The `blood` on PATH may be a different version. Check with `blood --version` before trusting a pattern or a doc.
 - `just blood-docs [VERSION]` fetches that release's docs, skill and notes into `docs/blood/VERSION/`. The directory is ignored by git and shared between worktrees. The default is the `blood` on PATH. Run it again to refresh a version.
 - Each release ships `UPGRADE.md` and `api-diff.txt`. `just blood-api-diff [VERSION]` prints both. Read them before upgrading and whenever something that worked stops compiling.
 - `just blood-skill VERSION` vendors upstream's `blood` skill into `.claude/skills/blood`. It is committed, so review the diff. It has not been run yet.

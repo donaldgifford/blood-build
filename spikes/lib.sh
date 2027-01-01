@@ -7,7 +7,7 @@
 # upstream checkout and raw logs between runs.
 
 readonly UPSTREAM_URL="https://github.com/anomalyco/blood"
-readonly UPSTREAM_PIN="7be318d35b54b3aa3c11fc0e2386181ccc1b8014"
+readonly UPSTREAM_PIN="002958b7df8be248485b094495c78d8146795f32"
 
 err() { printf '%s\n' "$*" >&2; }
 

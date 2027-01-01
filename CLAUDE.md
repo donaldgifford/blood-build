@@ -1,13 +1,13 @@
 # blood-build
 
-A native, polyglot build engine written in Blood. The repository is at the proposal stage: it holds documents, the phase zero experiments and their evidence, and no engine code yet.
+A native, polyglot build engine written in Blood. The repository is at the proposal stage: it holds documents, the phase zero experiments and their evidence, and the start of the engine workspace (IMPL-0003).
 
 ## Route
 
 - **What we are building and why:** RFC-0001 in `docs/rfc/`.
 - **Decisions:** `docs/adr/`. All twelve are Proposed.
 - **How each part should work:** `docs/design/`. DESIGN-0006 holds the proposed source layout. DESIGN-0007 is the benchmark protocol.
-- **What to do next, and in what order:** IMPL-0003 (M1, the local engine, a draft) in `docs/impl/`. IMPL-0002 holds the milestones M0 to M6. M0 is complete. IMPL-0001 (phase zero experiments) is complete.
+- **What to do next, and in what order:** IMPL-0003 (M1, the local engine, in progress) in `docs/impl/`. IMPL-0002 holds the milestones M0 to M6. M0 is complete. IMPL-0001 (phase zero experiments) is complete.
 - **Experiments and research:** `docs/investigation/`. INV-0001 to INV-0007 are the feasibility spikes. INV-0008 is the upstream source review.
 - **Spike runners and evidence:** `spikes/README.md` has the reproduction recipe, supported hosts and known exclusions. `spikes/inv-000N/run.sh`, one per feasibility spike, with small results in `spikes/inv-000N/results/`. Each works outside the repository and prints `RESULT INV-000N PASS`, `FAIL` or `BLOCKED`. Set `SPIKE_WORK` to a scratch directory to reuse the upstream checkout and seed between runs. They need Clang 16 or newer on PATH.
 - **Everything, in reading order:** `docs/README.md`.
@@ -19,12 +19,18 @@ A native, polyglot build engine written in Blood. The repository is at the propo
 
 ```sh
 just lint    # markdown, YAML, Actions and docz documents
-just check   # the pre-commit gate; today it is the same as lint
+just check        # the pre-commit gate: lint, blood-check and test
+just blood-check  # blood check and blood lint over the workspace
+just test         # blood test over the workspace
+just blood-install  # install the pinned compiler, checked against a committed hash
 ```
 
 - Create a document with `docz create <type> "<title>"`. Change a status with `docz status set`. Run `docz update` after any edit to a document.
 - Do not run prettier across `docs/`. It breaks the tables of contents and index tables docz generates. docz documents are not wrapped. `just fmt-prettier FILE...` is for other markdown.
-- CI runs `just lint`. It has no Blood toolchain.
+- CI runs `just lint`, and `just blood-check test` on Linux and on the hosted macOS runner with the pinned compiler.
+- The root `workspace.blood` pins the compiler and lists members under `cmd/`, `pkg/` and `internal/`. The spike packages are not members. The gate keeps its store in the user cache directory (`BLOOD_GATE_DB` overrides it).
+- The Blood gate needs Clang 16 or newer on PATH.
+- To move the pin, change `toolchain:` in `workspace.blood` and add the new archives' hashes to `tools/blood-toolchain/SHA256SUMS`.
 - After commits, regenerate the changelog in its own `chore(changelog): ...` commit with `git-cliff -o CHANGELOG.md`. CI fails a pull request whose `CHANGELOG.md` is stale.
 
 ## Blood versions

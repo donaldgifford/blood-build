@@ -2,4 +2,5 @@
 // under spikes/ are standalone and are not members.
 Workspace {
     members: ["cmd/*", "pkg/*", "internal/*"]
+    toolchain: "0.0.29"
 }

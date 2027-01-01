@@ -192,3 +192,35 @@ test "the process group check sees a live process" {
         std.sys.Fs.remove_tree(b.root)?
     }
 }
+
+test "replacing a tool at the same path changes the command's text" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let tool = "${b.root}/tool"
+        std.sys.write_text(tool, "one")?
+        let first = spec_of([tool.clone(), "-c", "x"], ["A=1"])?
+        assert spec_of([tool.clone(), "-c", "x"], ["A=1"])? == first
+        assert spec_of([tool.clone(), "-c", "y"], ["A=1"])? != first
+        assert spec_of([tool.clone(), "-c", "x"], ["A=2"])? != first
+        std.sys.write_text(tool, "two")?
+        assert spec_of([tool.clone(), "-c", "x"], ["A=1"])? != first
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}
+
+test "a tool that is not named by absolute path is refused" {
+    provide { std.sys.Host } {
+        let b = bench()?
+        let relative: Option<str> = try spec_of(["cc", "-c", "x.c"], [])
+        assert relative is .None
+        let gone: Option<str> = try spec_of(["${b.root}/no-such-tool"], [])
+        assert gone is .None
+        let none: Vec<str> = []
+        let empty: Option<str> = try spec_of(none, [])
+        assert empty is .None
+        std.sys.write_text("${b.root}/real", "x")?
+        let real: Option<str> = try spec_of(["${b.root}/real"], [])
+        assert real is .Some(_)
+        std.sys.Fs.remove_tree(b.root)?
+    }
+}

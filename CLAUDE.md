@@ -19,9 +19,10 @@ A native, polyglot build engine written in Blood. The repository is at the propo
 
 ```sh
 just lint    # markdown, YAML, Actions and docz documents
-just check        # the pre-commit gate: lint, blood-check and test
+just check        # the pre-commit gate: lint, blood-check, test and test-recovery
 just blood-check  # blood check and blood lint over the workspace
 just test         # blood test over the workspace
+just test-recovery  # the INV-0004 kill matrix against the store packages
 just blood-install  # install the pinned compiler, checked against a committed hash
 ```
 

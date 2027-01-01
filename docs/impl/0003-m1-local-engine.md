@@ -100,8 +100,8 @@ The first engine code needs a workspace to live in and a gate that runs it. CI l
 - [x] Install the pinned compiler in CI with `blood toolchain install`, and run the gate there. The automatic download refuses to run in CI unless `BLOOD_TOOLCHAIN_AUTO=1` is set Done with `tools/blood-toolchain/install.sh` in place of `blood toolchain install`, because a fresh runner has no `blood` to run it. The installed compiler is the pinned one, so no automatic download happens. The job has not run yet: it needs a push
 - [x] Find out whether `blood toolchain install` verifies a checksum. If it does not, keep the verified download that `spikes/lib.sh` does against `seed.json` It does: it checks the archive against the `SHA256SUMS.txt` of the same release and fails closed. That file is not pinned by this repository, and CI has no `blood` to run the command with, so `tools/blood-toolchain/install.sh` keeps the verified download against hashes committed in `tools/blood-toolchain/SHA256SUMS`
 - [x] Add a `fixtures/` directory with the generator, C source and expected output manifest the demonstration builds
-- [ ] Confirm that the pin resolves on both hosts: Linux x86-64 and macOS arm64
-- [ ] Add a CI job on the hosted `macos-latest` runner that runs the same gate
+- [ ] Confirm that the pin resolves on both hosts: Linux x86-64 and macOS arm64 *(deferred - human required: Linux x86-64 resolves locally. macOS arm64 can only be confirmed by the hosted runner, which needs this branch pushed)*
+- [x] Add a CI job on the hosted `macos-latest` runner that runs the same gate The job is in the workflow. It has not run yet: it needs a push
 
 <!--docz:tasks:end-->
 

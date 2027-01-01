@@ -30,4 +30,5 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Fit the template tooling to this repository
 - *(spikes)* Move the pin to Blood 0.0.29
+- *(renovate)* Extend the shared blood preset
 

@@ -1,0 +1,53 @@
+namespace workspace
+
+test "two spellings of one file have one identity" {
+    assert identity("src/main.c")? == "src/main.c"
+    assert identity("./src//main.c")? == "src/main.c"
+    assert identity("src/../src/./main.c")? == "src/main.c"
+    assert identity("a/b/../../c")? == "c"
+}
+
+test "a path that is not a file of the workspace has no identity" {
+    assert (try identity("")) == .Err(Refused.Empty)
+    assert (try identity(".")) == .Err(Refused.Empty)
+    assert (try identity("a/..")) == .Err(Refused.Empty)
+    assert (try identity("/etc/passwd")) == .Err(Refused.Absolute("/etc/passwd"))
+    assert (try identity("../other/x")) == .Err(Refused.Outside("../other/x"))
+    assert (try identity("a/../../x")) == .Err(Refused.Outside("a/../../x"))
+}
+
+test "the parent of an identity is its directory" {
+    assert parent("gen/deep/x.h") == "gen/deep"
+    assert parent("x.h") == ""
+}
+
+test "a sealed value survives being written as text" {
+    let plain = Sealed { digest: "abc" }
+    let tool = Sealed { digest: "abc", executable: true }
+    assert plain.text() != tool.text()
+    assert unseal(plain.text()) == plain
+    assert unseal(tool.text()) == tool
+}
+
+test "the view hands an action only the bytes the build observed" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("bb-ws")?.keep()
+        let v = View { root: "$root/ws" }
+        std.sys.Fs.make_dir_all("$root/ws/src")?
+        std.sys.Fs.make_dir_all("$root/stage")?
+        std.sys.write_text("$root/ws/src/a.c", "one")?
+        assert v.observe("src/missing.c")? is .None
+        assert v.observe("src")? is .None
+        let seen = v.observe("src/a.c")? ?? Sealed { digest: "" }
+        assert seen == Sealed { digest: cas.hash_bytes(std.bytes.of_str("one")) }
+
+        assert v.place("src/a.c", seen, "$root/stage/a.c")?
+        assert std.sys.Fs.read_text("$root/stage/a.c")? == "one"
+
+        // The file changes after the build looked at it.
+        std.sys.write_text("$root/ws/src/a.c", "two")?
+        assert !v.place("src/a.c", seen, "$root/stage/b.c")?
+        assert !std.sys.Fs.exists("$root/stage/b.c")?
+        std.sys.Fs.remove_tree(root)?
+    }
+}

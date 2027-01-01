@@ -1,0 +1,67 @@
+/// Path identity: the one name a workspace file has, wherever the workspace is.
+namespace workspace
+
+@derive(Eq)
+pub enum Refused {
+    Empty
+    /// An absolute path names a place on one machine, not a file of the workspace.
+    Absolute(str)
+    /// The path leaves the workspace.
+    Outside(str)
+}
+
+pub fn Refused.show(r: Refused) -> str {
+    match r {
+        .Empty => "an empty path"
+        .Absolute(p) => "$p is an absolute path"
+        .Outside(p) => "$p leaves the workspace"
+    }
+}
+
+/// The identity of a workspace file: its path from the workspace root, with `/` between
+/// parts and no `.`, `..` or empty part. Two spellings of one file have one identity,
+/// and no identity holds the workspace's own location, so keys built from identities
+/// survive moving the workspace.
+pub fn identity(path: str) -> str fails { Refused } {
+    if path == "" { fail Refused.Empty }
+    if path.starts_with("/") { fail Refused.Absolute(path.clone()) }
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        if part == "" || part == "." { continue }
+        if part == ".." {
+            if parts.len() == 0 { fail Refused.Outside(path.clone()) }
+            let _ = parts.pop() ?? ""
+            continue
+        }
+        parts.push(part.clone())
+    }
+    if parts.len() == 0 { fail Refused.Empty }
+    std.text.join(parts, "/")
+}
+
+/// The directory part of an identity, or `""` for a file at the root.
+pub fn parent(id: str) -> str {
+    let at: Option<u64> = .None
+    for i in 0..id.len() {
+        if id.byte(i) == '/' { at = .Some(i) }
+    }
+    let .Some(i) = at else { return "" }
+    id[0..i].clone()
+}
+
+/// What a build knows a file by: the digest of its bytes and whether it is executable.
+@derive(Eq)
+pub struct Sealed {
+    pub digest: str
+    pub executable: bool = false
+}
+
+/// A `Sealed` as one text, for use where the engine holds a single digest.
+pub fn Sealed.text(s: Sealed) -> str {
+    if s.executable { "${s.digest}+x" } else { s.digest.clone() }
+}
+
+pub fn unseal(text: str) -> Sealed {
+    if text.ends_with("+x") { return Sealed { digest: text[0..(text.len() - 2)].clone(), executable: true } }
+    Sealed { digest: text.clone() }
+}

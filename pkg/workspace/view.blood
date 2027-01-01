@@ -1,0 +1,31 @@
+/// The input view: what a build reads from the workspace.
+namespace workspace
+
+/// The files of one workspace as one build sees them. A file is named by identity. What
+/// a build observed is what its actions get: `place` refuses to hand an action bytes
+/// other than the ones the build took its key from.
+pub struct View {
+    pub root: str
+}
+
+pub fn View.at(v: View, id: str) -> str { "${v.root}/$id" }
+
+/// What the file is now, or nothing when there is no file of that name.
+pub fn View.observe(v: View, id: str) -> Option<Sealed> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = v.at(id)
+    if !std.sys.Fs.exists(full)? { return .None }
+    let st = std.sys.Fs.stat(full)?
+    if st.kind != .File { return .None }
+    .Some(Sealed { digest: cas.hash_file(full)?, executable: (st.mode & 0o111) != 0 })
+}
+
+/// Copy the file to `dest` for an action to read. False means the copy is not what the
+/// build observed: the file changed after the build looked at it, and the copy is
+/// removed.
+pub fn View.place(v: View, id: str, seen: Sealed, dest: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.copy_file(v.at(id), dest)?
+    let st = std.sys.Fs.stat(dest)?
+    let same = cas.hash_file(dest)? == seen.digest && ((st.mode & 0o111) != 0) == seen.executable
+    if !same { std.sys.Fs.remove(dest)? }
+    same
+}

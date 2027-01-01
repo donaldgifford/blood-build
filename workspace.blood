@@ -1,0 +1,5 @@
+// The engine workspace. Members are real engine packages only. The packages
+// under spikes/ are standalone and are not members.
+Workspace {
+    members: ["cmd/*", "pkg/*", "internal/*"]
+}

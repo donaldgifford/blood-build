@@ -1,7 +1,7 @@
 ---
 id: IMPL-0003
 title: "M1 local engine"
-status: Draft
+status: In Progress
 author: Donald Gifford
 created: 2026-12-30
 ---
@@ -94,7 +94,7 @@ The first engine code needs a workspace to live in and a gate that runs it. CI l
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Add a root `workspace.blood` that lists real packages only, so that the packages under `spikes/` are not discovered
+- [x] Add a root `workspace.blood` that lists real packages only, so that the packages under `spikes/` are not discovered
 - [ ] Pin the compiler there with `toolchain: "0.0.29"`, so that the gate does not depend on the `blood` on PATH
 - [ ] Add `just test` and `just blood-check`, each passing a scratch `--db`, and make `just check` run them
 - [ ] Install the pinned compiler in CI with `blood toolchain install`, and run the gate there. The automatic download refuses to run in CI unless `BLOOD_TOOLCHAIN_AUTO=1` is set

@@ -66,3 +66,6 @@ jobs:
       - name: Run the recovery matrix
         if: runner.os == 'Linux'
         run: just test-recovery
+
+      - name: Run the M1 exit tests
+        run: just test-m1

@@ -237,11 +237,11 @@ The exit condition [IMPL-0002](0002-milestones-and-release-gates.md) sets for M1
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Clean parity: a warm build equals a clean build in paths, bytes and executable bits
-- [ ] No-op: a repeat build runs nothing
-- [ ] Relocation: a moved workspace keeps its keys and runs nothing
-- [ ] Cancellation: a cancelled build leaves no process, no partial output and a store the next build can use
-- [ ] Recovery: a kill at each publication boundary is followed by a correct build
+- [x] Clean parity: a warm build equals a clean build in paths, bytes and executable bits `just test-m1`, on Linux x86-64: a warm build after an edit equals a clean build of the edit, and after the edit is undone equals the first clean build. A deleted, damaged or re-moded output is put back
+- [x] No-op: a repeat build runs nothing `just test-m1`, on Linux x86-64: nothing runs and no output file is rewritten
+- [x] Relocation: a moved workspace keeps its keys and runs nothing `just test-m1`, on Linux x86-64: a copied workspace with its store, and a second workspace sharing a store outside both, have the same keys and run nothing
+- [x] Cancellation: a cancelled build leaves no process, no partial output and a store the next build can use `just test-m1`, on Linux x86-64: SIGINT and SIGTERM while an action's child sleeps. Exit 130, no process, no partial output, no staging directory, and the next build reuses what finished
+- [x] Recovery: a kill at each publication boundary is followed by a correct build `just test-m1`, on Linux x86-64: SIGKILL at each of 8 boundaries for each of the 3 actions, 24 kills, each followed by a build whose outputs equal the clean build
 - [ ] Publish supported hosts, known exclusions, a clean reproduction recipe and benchmark conditions that follow [DESIGN-0007](../design/0007-benchmark-protocol-and-comparison-rules.md)
 
 <!--docz:tasks:end-->

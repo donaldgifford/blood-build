@@ -14,3 +14,7 @@ docs/blood
 
 # Claude Code worktrees
 .claude/worktrees/
+
+# Build output and a workspace's own store
+/build/
+.bb/

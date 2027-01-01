@@ -109,9 +109,22 @@ test-recovery:
     @blood --db "{{blood_db}}" build storetest.main -o "{{blood_scratch}}/bin/storetest"
     @tests/recovery/run.sh "{{blood_scratch}}/bin/storetest" "{{blood_scratch}}/recovery"
 
+# Run the M1 exit tests against bb: clean parity, no-op, relocation, cancellation and recovery
+[group('blood')]
+test-m1:
+    @mkdir -p "{{blood_scratch}}/bin"
+    @blood --db "{{blood_db}}" build bb.main -o "{{blood_scratch}}/bin/bb"
+    @tests/m1/run.sh "{{blood_scratch}}/bin/bb" "{{justfile_directory()}}" "{{blood_scratch}}/m1"
+
+# Build bb into DIR (default: ./build, which git ignores)
+[group('blood')]
+build DIR="build":
+    @mkdir -p "{{DIR}}"
+    blood --db "{{blood_db}}" build bb.main -o "{{DIR}}/bb"
+
 # ─── Composite gates ────────────────────────────────────────────────
 
 # Pre-commit gate
 [group('gate')]
-check: lint blood-check test test-recovery
+check: lint blood-check test test-recovery test-m1
     @echo "✓ Pre-commit checks passed"

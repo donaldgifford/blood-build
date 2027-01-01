@@ -95,7 +95,7 @@ The first engine code needs a workspace to live in and a gate that runs it. CI l
 #### Tasks
 
 - [ ] Add a root `workspace.blood` that lists real packages only, so that the packages under `spikes/` are not discovered
-- [ ] Pin the compiler there with `toolchain: "0.0.28"`, so that the gate does not depend on the `blood` on PATH
+- [ ] Pin the compiler there with `toolchain: "0.0.29"`, so that the gate does not depend on the `blood` on PATH
 - [ ] Add `just test` and `just blood-check`, each passing a scratch `--db`, and make `just check` run them
 - [ ] Install the pinned compiler in CI with `blood toolchain install`, and run the gate there. The automatic download refuses to run in CI unless `BLOOD_TOOLCHAIN_AUTO=1` is set
 - [ ] Find out whether `blood toolchain install` verifies a checksum. If it does not, keep the verified download that `spikes/lib.sh` does against `seed.json`
@@ -326,8 +326,8 @@ There is no ARM build node of our own. The macOS gate will run on GitHub's hoste
 
 ### Other dependencies
 
-- The pinned Blood revision and seed v0.0.28. The engine pins it once, with `toolchain:` in the root `workspace.blood`. The spike packages sit outside that workspace and keep using the seed their runners download. A new upstream release may break any of this: read its `UPGRADE.md` and `api-diff.txt` first.
-- v0.0.28 was still the newest release on 2026-12-31. Upstream's main branch was 682 commits past the pin with no newer tag.
+- Blood v0.0.29. The engine pins it once, with `toolchain:` in the root `workspace.blood`. The spike packages sit outside that workspace and keep using the seed their runners download. A new upstream release may break any of this: read its `UPGRADE.md` and `api-diff.txt` first.
+- v0.0.29 was released on 2026-12-31. The spike runners were moved to it and all seven passed again with no source change. The reruns are listed in [spikes/README.md](../../spikes/README.md).
 - Clang 16 or newer, and a host C compiler for the fixture.
 - [IMPL-0002](0002-milestones-and-release-gates.md) M0, which is complete.
 

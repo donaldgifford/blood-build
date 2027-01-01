@@ -27,6 +27,7 @@ created: 2026-12-30
 - [Testing Strategy](#testing-strategy)
 - [Migration / Rollout Plan](#migration--rollout-plan)
 - [Open Questions](#open-questions)
+  - [1. Which index implementation sits behind the metadata interface?](#1-which-index-implementation-sits-behind-the-metadata-interface)
 - [References](#references)
 <!-- markdownlint-restore -->
 <!--toc:end-->
@@ -123,7 +124,13 @@ _Not covered in the imported source document._
 <!--docz:open-questions:start-->
 ## Open Questions
 
-- Which index implementation sits behind the metadata interface? Select it after the crash tests in [INV-0004](../investigation/0004-recover-a-persistent-build-after-interruption.md).
+### 1. Which index implementation sits behind the metadata interface?
+
+Select it after the crash tests in [INV-0004](../investigation/0004-recover-a-persistent-build-after-interruption.md). They have run.
+
+- a. One manifest file per key under a directory lock. INV-0004 passed its recovery matrix with this
+- b. The upstream `store_v2`. INV-0004 did not try it, and its on-disk format changed again in Blood 0.0.29
+- c. An embedded database
 
 <!--docz:open-questions:end-->
 

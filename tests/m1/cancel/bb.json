@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "name": "quick",
+      "tool": "sh",
+      "args": ["-c", "printf quick > quick.txt"],
+      "inputs": [],
+      "output": "quick.txt"
+    },
+    {
+      "name": "slow",
+      "tool": "sh",
+      "args": ["slow.sh", "slow.txt"],
+      "inputs": ["slow.sh", "quick.txt", "started.path", "sleep.seconds"],
+      "output": "slow.txt"
+    }
+  ]
+}

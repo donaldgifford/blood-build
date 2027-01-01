@@ -1,0 +1,165 @@
+/// From a workspace's manifest to the things a build needs.
+namespace bb
+
+pub struct Options {
+    pub workspace: str = "."
+    /// Where results are kept. Empty means `.bb` in the workspace.
+    pub store: str = ""
+    /// How many CPUs actions may reserve. Zero means every CPU of the host.
+    pub jobs: u64 = 0
+    /// How much memory actions may reserve. Zero means no limit.
+    pub memory_mb: u64 = 0
+    /// Print each action's key.
+    pub keys: bool = false
+    pub targets: Vec<str> = []
+}
+
+/// A program of the host that a manifest names. It is a local dependency: the build
+/// uses whatever this machine has, and records what that was.
+pub struct HostTool {
+    pub name: str
+    pub path: str
+    pub digest: str
+}
+
+/// One action, ready to run.
+pub struct Unit {
+    pub planned: workspace.Planned
+    pub argv: Vec<str>
+    pub definition: str
+}
+
+pub struct Plan {
+    pub view: workspace.View
+    pub store: cas.Store
+    pub index: cache.Index
+    /// The directory that holds staging directories, logs and the store.
+    pub state: str
+    pub graph: graph.Graph
+    pub units: Map<str, Unit>
+    /// The whole environment of every action.
+    pub env: Vec<str>
+    pub tools: Vec<HostTool>
+    pub targets: Vec<str>
+    pub cancel_file: str
+    pub limits: scheduler.Limits
+    pub keys: bool
+    /// The store's test hooks, `BB_FAULT` and `BB_PAUSE`, as this process was given them.
+    /// A worker cannot read the environment, so the plan carries them.
+    pub hooks: Vec<(str, str)>
+}
+
+/// Why there is nothing to build. The text is for the user.
+pub struct Unusable {
+    pub why: str
+}
+
+priv fn no(why: str) -> Unusable { Unusable { why: why.clone() } }
+
+priv fn io(e: std.sys.IoError) -> Unusable { Unusable { why: "${std.text.show(e.kind)} at ${e.path}" } }
+
+priv fn dir_of(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { at = i }
+    }
+    if at == 0 { "/" } else { path[0..at].clone() }
+}
+
+/// Find each host tool once, in the order the manifest first names it.
+priv fn resolve(planned: Vec<workspace.Planned>, host_path: str) -> Vec<HostTool> needs { std.sys.Fs } fails { Unusable } {
+    let tools: Vec<HostTool> = []
+    let seen: Set<str> = []
+    for p in planned {
+        if !seen.insert(p.tool.clone()) { continue }
+        let .Some(path) = platform.find_tool(p.tool, host_path) else { fail no("the host has no program named ${p.tool} on PATH") }
+        let digest = cas.hash_file(path) catch { e => fail io(e) }
+        tools.push(HostTool { name: p.tool.clone(), path, digest })
+    }
+    tools
+}
+
+/// The command's part of an action's definition, with the paths the action reads from
+/// and writes to. Two actions with the same command and different paths are different.
+priv fn spec_for(p: workspace.Planned, argv: Vec<str>, env: Vec<str>) -> str needs { std.sys.Fs } fails { Unusable } {
+    let spec = executor.spec_of(argv, env) catch {
+        std.sys.IoError { kind, path } => fail no("${std.text.show(kind)} at $path")
+        executor.Refused.RelativeTool(tool) => fail no("the tool $tool is not named by absolute path")
+        executor.Refused.MissingTool(tool) => fail no("the tool $tool is not a file")
+    }
+    spec.push("\nout ${p.output}")
+    for input in p.inputs { spec.push("\nin ${input.path}") }
+    spec
+}
+
+priv fn target_of(units: Map<str, Unit>, asked: str) -> str fails { Unusable } {
+    if units.contains(asked) { return asked.clone() }
+    let id: Option<str> = try workspace.identity(asked)
+    let found: Option<str> = .None
+    units.for_each { name, unit =>
+        if id == .Some(unit.planned.output.clone()) { found = .Some(name.clone()) }
+    }
+    found ?? { fail no("no action is named $asked or makes $asked") }
+}
+
+/// Read the manifest and find the host's tools.
+pub fn prepare(o: Options) -> Plan needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Unusable } {
+    let root = std.path.resolve(o.workspace) catch { e => fail io(e) }
+    let state = if o.store == "" { "$root/.bb" } else {
+        std.sys.Fs.make_dir_all(o.store) catch { e => fail io(e) }
+        std.path.resolve(o.store) catch { e => fail io(e) }
+    }
+    let manifest = "$root/${workspace.MANIFEST}"
+    let text = std.sys.Fs.read_text(manifest) catch {
+        std.sys.IoError { kind, path } => fail no("cannot read the manifest: ${std.text.show(kind)} at $path")
+        std.Malformed { .. } => fail no("$manifest is not text")
+    }
+    let planned = workspace.plan(text) catch { e => fail no(e.show()) }
+
+    let host_path = std.sys.Env.var("PATH") ?? ""
+    let tools = resolve(planned, host_path)?
+    let dirs: Vec<str> = []
+    let paths: Map<str, str> = []
+    for t in tools {
+        paths.insert(t.name.clone(), t.path.clone())
+        let d = dir_of(t.path)
+        if !dirs.contains(d) { dirs.push(d) }
+    }
+    let env: Vec<str> = ["PATH=${std.text.join(dirs, ":")}"]
+
+    let g = graph.Graph { actions: [] }
+    let units: Map<str, Unit> = []
+    let all: Vec<str> = []
+    for p in planned {
+        let argv: Vec<str> = [paths.lookup(p.tool) ?? p.tool.clone()]
+        for a in p.args { argv.push(a.clone()) }
+        let sources: Vec<graph.Source> = []
+        for input in p.inputs { sources.push(input.source.clone()) }
+        let action = graph.Action { name: p.name.clone(), inputs: sources, spec: spec_for(p, argv, env)? }
+        units.insert(p.name.clone(), Unit { planned: p.clone(), argv, definition: action.definition() })
+        all.push(p.name.clone())
+        g.actions.push(action)
+    }
+
+    let targets: Vec<str> = []
+    for asked in o.targets { targets.push(target_of(units, asked)?) }
+    if targets.len() == 0 { targets = all }
+
+    let cpus = if o.jobs != 0 { o.jobs } else {
+        match platform.find_tool("getconf", host_path) {
+            .Some(getconf) => platform.cpu_count(getconf)
+            .None => 1
+        }
+    }
+    Plan {
+        view: workspace.View { root: root.clone() }
+        store: cas.Store { root: "$state/cas" }
+        index: cache.Index { root: "$state/meta" }
+        state: state.clone()
+        graph: g, units, env, tools, targets
+        cancel_file: "$state/cancel.${std.sys.Process.pid()}"
+        limits: scheduler.Limits { cpu: cpus, memory_mb: o.memory_mb }
+        keys: o.keys
+        hooks: [("BB_FAULT", std.sys.Env.var("BB_FAULT") ?? ""), ("BB_PAUSE", std.sys.Env.var("BB_PAUSE") ?? "")]
+    }
+}

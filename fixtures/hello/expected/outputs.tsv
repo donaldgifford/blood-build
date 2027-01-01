@@ -1,0 +1,4 @@
+path	executable	content
+gen/greeting.h	no	expected/greeting.h
+obj/main.o	no	-
+bin/hello	yes	-

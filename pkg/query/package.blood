@@ -1,0 +1,8 @@
+/// The incremental evaluator: what each action read, what it produced, and whether that
+/// still holds. It imports no process, file or parser code.
+Package {
+    name: "query"
+    src: "."
+    deps: [Dep { name: "graph" }]
+    caps: []
+}

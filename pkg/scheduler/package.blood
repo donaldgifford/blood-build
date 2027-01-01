@@ -1,0 +1,6 @@
+/// Resource admission: which ready actions may start now.
+Package {
+    name: "scheduler"
+    src: "."
+    caps: []
+}

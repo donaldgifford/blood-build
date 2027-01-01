@@ -1,0 +1,38 @@
+/// What the evaluator remembers about an action between builds.
+namespace query
+
+/// What one read saw. Content is named by digest, never held as text. Absence is an
+/// observation, not a missing one.
+@derive(Eq)
+pub enum Seen {
+    Absent
+    /// The digest of the file's or the output's bytes.
+    Present(str)
+}
+
+@derive(Eq)
+pub struct Read {
+    pub source: graph.Source
+    pub seen: Seen
+}
+
+/// How one action ended in one build.
+@derive(Eq)
+pub enum Outcome {
+    /// The digest of what the action produced.
+    Built(str)
+    /// The action did not run because this input was missing.
+    Missing(str)
+    /// The action ran and failed, or depends on one that did.
+    Failed(str)
+}
+
+/// The record of one successful run: the definition that ran, every read it made in
+/// order, and the digest of its output. Only a successful run makes a memo, so a failure
+/// never replaces the last good one.
+@derive(Eq)
+pub struct Memo {
+    pub definition: str
+    pub reads: Vec<Read>
+    pub output: str
+}

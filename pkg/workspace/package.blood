@@ -1,0 +1,11 @@
+/// A workspace: how its paths are named, what its manifest declares, and a view of its
+/// input files that does not change during a build.
+Package {
+    name: "workspace"
+    src: "."
+    deps: [
+        Dep { name: "cas", caps: [.Fs, .Env, .Process, .Clock] }
+        Dep { name: "graph" }
+    ]
+    caps: [.Fs, .Env, .Process, .Clock]
+}

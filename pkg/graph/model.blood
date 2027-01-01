@@ -1,0 +1,121 @@
+/// Actions and the edges between them.
+namespace graph
+
+/// Where one input comes from.
+@derive(Eq)
+pub enum Source {
+    /// A workspace file, by its workspace-relative path.
+    File(str)
+    /// The output of another action, by that action's name.
+    Output(str)
+}
+
+/// An optional configuration file. When it exists, it names the file that replaces the
+/// input in `slot`.
+@derive(Eq)
+pub struct Switch {
+    pub config: str
+    pub slot: u64
+}
+
+/// One action. `spec` is everything about the action that is not an input: for a command,
+/// its arguments, environment and tool digests. The engine never looks inside it.
+@derive(Eq)
+pub struct Action {
+    pub name: str
+    pub inputs: Vec<Source>
+    pub spec: str
+    pub switch: Option<Switch> = .None
+}
+
+pub enum Fault {
+    /// The dependency path that closes on itself, first and last entry equal.
+    Cycle(Vec<str>)
+    UnknownAction(str)
+}
+
+pub struct Graph {
+    pub actions: Vec<Action>
+}
+
+pub fn Graph.find(g: Graph, name: str) -> Action fails { Fault } {
+    for a in g.actions {
+        if a.name == name { return a.clone() }
+    }
+    fail Fault.UnknownAction(name.clone())
+}
+
+/// The inputs an action reads once its optional configuration is applied. `target` is the
+/// file the configuration names, when the configuration exists.
+pub fn Action.effective_inputs(a: Action, target: Option<str>) -> Vec<Source> {
+    let inputs = a.inputs.clone()
+    if a.switch is .Some(sw) {
+        if target is .Some(path) {
+            if sw.slot < inputs.len() { inputs[sw.slot] = Source.File(path.clone()) }
+        }
+    }
+    inputs
+}
+
+priv fn put(mut out: str, field: str) {
+    std.text.push_u64(mut out, field.len())
+    out.push(":")
+    out.push(field)
+}
+
+/// The action's definition as one text, with every field length-prefixed so that no two
+/// definitions share a text. A memo is valid only for the definition it was made with.
+pub fn Action.definition(a: Action) -> str {
+    let out = ""
+    put(mut out, a.name)
+    put(mut out, a.spec)
+    std.text.push_u64(mut out, a.inputs.len())
+    out.push(";")
+    for src in a.inputs {
+        match src {
+            .File(path) => {
+                out.push("f")
+                put(mut out, path)
+            }
+            .Output(dep) => {
+                out.push("o")
+                put(mut out, dep)
+            }
+        }
+    }
+    if a.switch is .Some(sw) {
+        out.push("s")
+        put(mut out, sw.config)
+        std.text.push_u64(mut out, sw.slot)
+    }
+    out
+}
+
+/// The cycle that pushing `name` onto `stack` would close. A cycle has no first node, so
+/// it starts at its smallest name: two walks that enter it at different nodes report the
+/// same path.
+pub fn cycle_through(stack: Vec<str>, name: str) -> Vec<str> {
+    let ring: Vec<str> = []
+    let inside = false
+    for s in stack {
+        if s == name { inside = true }
+        if inside { ring.push(s.clone()) }
+    }
+    let n = ring.len()
+    if n == 0 { return [name.clone(), name.clone()] }
+    let first: u64 = 0
+    for i in 1..n {
+        if ring[i] < ring[first] { first = i }
+    }
+    let out: Vec<str> = []
+    for i in 0..n { out.push(ring[(first + i) % n].clone()) }
+    out.push(ring[first].clone())
+    out
+}
+
+pub fn Fault.show(f: Fault) -> str {
+    match f {
+        .Cycle(path) => "cycle ${std.text.join(path, " > ")}"
+        .UnknownAction(name) => "unknown action $name"
+    }
+}

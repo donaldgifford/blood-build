@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "name": "greeting",
+      "tool": "sh",
+      "args": ["gen.sh", "gen/greeting.h"],
+      "inputs": ["gen.sh"],
+      "output": "gen/greeting.h"
+    },
+    {
+      "name": "object",
+      "tool": "cc",
+      "args": ["-c", "-Igen", "main.c", "-o", "obj/main.o"],
+      "inputs": ["main.c", "gen/greeting.h"],
+      "output": "obj/main.o"
+    },
+    {
+      "name": "hello",
+      "tool": "cc",
+      "args": ["obj/main.o", "-o", "bin/hello"],
+      "inputs": ["obj/main.o"],
+      "output": "bin/hello"
+    }
+  ]
+}

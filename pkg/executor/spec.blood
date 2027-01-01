@@ -1,0 +1,44 @@
+/// The part of an action's definition that a command contributes.
+namespace executor
+
+pub enum Refused {
+    /// The program is not named by absolute path, so the engine cannot say which file
+    /// would run.
+    RelativeTool(str)
+    /// A tool named by absolute path is not a file.
+    MissingTool(str)
+}
+
+priv fn put(mut out: str, field: str) {
+    std.text.push_u64(mut out, field.len())
+    out.push(":")
+    out.push(field)
+}
+
+/// A command as one text for an action's `spec`: every argument and environment entry,
+/// and the content digest of every argument that names a file by absolute path. A tool
+/// replaced at the same path therefore changes the action key. A program that is not
+/// named by absolute path is refused.
+pub fn spec_of(argv: Vec<str>, env: Vec<str>) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    if argv.len() == 0 || !argv[0].starts_with("/") {
+        fail Refused.RelativeTool(if argv.len() == 0 { "" } else { argv[0].clone() })
+    }
+    let out = "bb.command.v1\n"
+    for i in 0..argv.len() {
+        let arg = argv[i].clone()
+        out.push("a")
+        put(mut out, arg)
+        if !arg.starts_with("/") { continue }
+        if cas.is_file(arg) {
+            out.push("t")
+            put(mut out, cas.hash_file(arg)?)
+        } else if i == 0 {
+            fail Refused.MissingTool(arg)
+        }
+    }
+    for e in env {
+        out.push("e")
+        put(mut out, e)
+    }
+    out
+}

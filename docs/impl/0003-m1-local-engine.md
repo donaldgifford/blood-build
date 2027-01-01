@@ -1,7 +1,7 @@
 ---
 id: IMPL-0003
 title: "M1 local engine"
-status: Draft
+status: Completed
 author: Donald Gifford
 created: 2026-12-30
 ---
@@ -94,14 +94,14 @@ The first engine code needs a workspace to live in and a gate that runs it. CI l
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Add a root `workspace.blood` that lists real packages only, so that the packages under `spikes/` are not discovered
-- [ ] Pin the compiler there with `toolchain: "0.0.29"`, so that the gate does not depend on the `blood` on PATH
-- [ ] Add `just test` and `just blood-check`, each passing a scratch `--db`, and make `just check` run them
-- [ ] Install the pinned compiler in CI with `blood toolchain install`, and run the gate there. The automatic download refuses to run in CI unless `BLOOD_TOOLCHAIN_AUTO=1` is set
-- [ ] Find out whether `blood toolchain install` verifies a checksum. If it does not, keep the verified download that `spikes/lib.sh` does against `seed.json`
-- [ ] Add a `fixtures/` directory with the generator, C source and expected output manifest the demonstration builds
-- [ ] Confirm that the pin resolves on both hosts: Linux x86-64 and macOS arm64
-- [ ] Add a CI job on the hosted `macos-latest` runner that runs the same gate
+- [x] Add a root `workspace.blood` that lists real packages only, so that the packages under `spikes/` are not discovered
+- [x] Pin the compiler there with `toolchain: "0.0.29"`, so that the gate does not depend on the `blood` on PATH
+- [x] Add `just test` and `just blood-check`, each passing a scratch `--db`, and make `just check` run them
+- [x] Install the pinned compiler in CI with `blood toolchain install`, and run the gate there. The automatic download refuses to run in CI unless `BLOOD_TOOLCHAIN_AUTO=1` is set Done with `tools/blood-toolchain/install.sh` in place of `blood toolchain install`, because a fresh runner has no `blood` to run it. The installed compiler is the pinned one, so no automatic download happens. The job has not run yet: it needs a push
+- [x] Find out whether `blood toolchain install` verifies a checksum. If it does not, keep the verified download that `spikes/lib.sh` does against `seed.json` It does: it checks the archive against the `SHA256SUMS.txt` of the same release and fails closed. That file is not pinned by this repository, and CI has no `blood` to run the command with, so `tools/blood-toolchain/install.sh` keeps the verified download against hashes committed in `tools/blood-toolchain/SHA256SUMS`
+- [x] Add a `fixtures/` directory with the generator, C source and expected output manifest the demonstration builds
+- [x] Confirm that the pin resolves on both hosts: Linux x86-64 and macOS arm64 Both resolve. [the first CI run](https://github.com/donaldgifford/blood-build/actions/runs/53191733693), 2027-01-01, at commit `15ce952`, installed blood 0.0.29 on `ubuntu-latest` and on `macos-latest`, each checked against its committed hash
+- [x] Add a CI job on the hosted `macos-latest` runner that runs the same gate The job is in the workflow and passed on its first run
 
 <!--docz:tasks:end-->
 
@@ -124,11 +124,11 @@ Turn the evaluator from [INV-0003](../investigation/0003-build-the-three-action-
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Move the model, the clean evaluation and the read-replay memo into packages with no process, file or parser imports
-- [ ] Replace full-text reads with content digests
-- [ ] Keep the action definition in what identifies a memo
-- [ ] Keep a failed result from overwriting the last good memo
-- [ ] Carry the edit matrix and the optional-configuration rows over as the regression oracle
+- [x] Move the model, the clean evaluation and the read-replay memo into packages with no process, file or parser imports `pkg/graph` holds the model. `pkg/query` holds the memo and a session that asks its caller to observe files and run actions. The clean evaluation lives in the query tests
+- [x] Replace full-text reads with content digests
+- [x] Keep the action definition in what identifies a memo
+- [x] Keep a failed result from overwriting the last good memo Only a successful run makes a memo. A missing input or a failed run is recomputed on the next build
+- [x] Carry the edit matrix and the optional-configuration rows over as the regression oracle
 
 <!--docz:tasks:end-->
 
@@ -151,12 +151,12 @@ Turn the store from [INV-0004](../investigation/0004-recover-a-persistent-build-
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Keep the publication order: temporary file, sync, rename to digest, manifest under a lock, materialize by copy
-- [ ] Persist the read-replay memo, including absent reads and the optional configuration
-- [ ] Record output modes and executable bits in the manifest
-- [ ] Name the I/O errors each catch arm expects. `blood lint` reported 13 findings in the spike
-- [ ] Decide on directory syncs and add a fault that models power loss
-- [ ] Measure the cost of verifying a blob on every hit and choose when to verify
+- [x] Keep the publication order: temporary file, sync, rename to digest, manifest under a lock, materialize by copy
+- [x] Persist the read-replay memo, including absent reads and the optional configuration A record holds the action's definition and every read, absent ones included, and is keyed by their digest. A hit needs a whole record whose subject hashes to its key
+- [x] Record output modes and executable bits in the manifest
+- [x] Name the I/O errors each catch arm expects. `blood lint` reported 13 findings in the spike No catch-all arm remains. `blood lint` reports nothing for `cas` and `cache`
+- [x] Decide on directory syncs and add a fault that models power loss Both directories are synced after a rename. The power loss fault is `std.sim.sim_fs_cut_sweep` over the publish path: it cuts before and after every mutating file system call and drops or tears what was not synced. A publisher that commits the record first fails the same sweep
+- [x] Measure the cost of verifying a blob on every hit and choose when to verify Measured on the NixOS host with a warm page cache, 20 repeats, three runs: 4.8 to 5.4 ms to verify a 16 MiB blob (about 0.3 ms per MiB) and 3.3 µs for a 2-byte blob, against 0.8 µs to check that it exists. Choice for M1: verify on every hit. It costs less than starting one process for anything under about 2 MiB, and it is what turns a corrupt or truncated blob into a rebuild. Revisit when the no-op benchmark of a large tree shows it
 
 <!--docz:tasks:end-->
 
@@ -180,12 +180,12 @@ Turn the runner from [INV-0005](../investigation/0005-run-and-cancel-native-tool
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Kill the process group after every job, not only on cancel
-- [ ] Capture stdout and stderr as bytes, and stream them to files when they are large
-- [ ] Put the content digest of each tool named by absolute path into the action key, or refuse the action
-- [ ] Return outcome, exit code or signal, stream references, the staged output manifest and timing
-- [ ] Tell tool failure, infrastructure failure and user cancellation apart
-- [ ] Keep every OS-specific call in `internal/platform`, with peak memory and process-group checks that work on Linux and on macOS
+- [x] Kill the process group after every job, not only on cancel A job that exits zero with a child asleep ends at once with an empty group
+- [x] Capture stdout and stderr as bytes, and stream them to files when they are large Both streams always go straight to files, whatever their size, so nothing is decoded and a process that outlives the command cannot hold the job on a pipe
+- [x] Put the content digest of each tool named by absolute path into the action key, or refuse the action `spec_of` hashes every argument that names a file by absolute path and refuses a program that is not named by absolute path
+- [x] Return outcome, exit code or signal, stream references, the staged output manifest and timing
+- [x] Tell tool failure, infrastructure failure and user cancellation apart
+- [x] Keep every OS-specific call in `internal/platform`, with peak memory and process-group checks that work on Linux and on macOS `platform` holds tool lookup, the process-group membership check (`pgrep -g`, which means the same on both hosts) and peak memory (`std.perf.peak_rss_bytes`). Run on Linux only so far
 
 <!--docz:tasks:end-->
 
@@ -210,11 +210,11 @@ Join the three parts behind `cmd/bb` and a manifest. [INV-0006](../investigation
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Add `pkg/scheduler` with CPU and memory reservations, and size the setup of an incremental build by the dirty set
-- [ ] Add `pkg/workspace` for path identity and the immutable input view
-- [ ] Read a manifest that declares a generator, a C compile and a link
-- [ ] Add `bb build` with a stable exit status and one line per action that ran
-- [ ] Record the host C toolchain as a local dependency and say so in the output
+- [x] Add `pkg/scheduler` with CPU and memory reservations, and size the setup of an incremental build by the dirty set `Pool` is one ready list with reservations, kept behind one lock by its caller. It holds an entry only for an action that has to run, so setup follows the dirty set. The query session hands out independent actions together so that more than one can hold a reservation
+- [x] Add `pkg/workspace` for path identity and the immutable input view A file's identity is its normalized path from the workspace root, so no key holds the workspace's location. The view hands an action a copy of an input only if the copy still has the digest and executable bit the build observed
+- [x] Read a manifest that declares a generator, a C compile and a link `bb.json` at the workspace root. An input that is another action's output names that action. `fixtures/hello/bb.json` is the fixture's manifest
+- [x] Add `bb build` with a stable exit status and one line per action that ran Exit 0 built, 1 an action failed or an input is missing, 2 unusable command line or manifest, 3 engine failure, 130 cancelled. SIGINT and SIGTERM cancel the build
+- [x] Record the host C toolchain as a local dependency and say so in the output Each host tool's path and digest is printed with the words "local dependency: this build is not hermetic", written to `host-tools.tsv` in the store, and put in every action key that uses it. The digest is of the file the name leads to, which for a compiler wrapper is not the compiler
 
 <!--docz:tasks:end-->
 
@@ -237,19 +237,19 @@ The exit condition [IMPL-0002](0002-milestones-and-release-gates.md) sets for M1
 <!--docz:tasks:start-->
 #### Tasks
 
-- [ ] Clean parity: a warm build equals a clean build in paths, bytes and executable bits
-- [ ] No-op: a repeat build runs nothing
-- [ ] Relocation: a moved workspace keeps its keys and runs nothing
-- [ ] Cancellation: a cancelled build leaves no process, no partial output and a store the next build can use
-- [ ] Recovery: a kill at each publication boundary is followed by a correct build
-- [ ] Publish supported hosts, known exclusions, a clean reproduction recipe and benchmark conditions that follow [DESIGN-0007](../design/0007-benchmark-protocol-and-comparison-rules.md)
+- [x] Clean parity: a warm build equals a clean build in paths, bytes and executable bits `just test-m1`, on Linux x86-64: a warm build after an edit equals a clean build of the edit, and after the edit is undone equals the first clean build. A deleted, damaged or re-moded output is put back
+- [x] No-op: a repeat build runs nothing `just test-m1`, on Linux x86-64: nothing runs and no output file is rewritten
+- [x] Relocation: a moved workspace keeps its keys and runs nothing `just test-m1`, on Linux x86-64: a copied workspace with its store, and a second workspace sharing a store outside both, have the same keys and run nothing
+- [x] Cancellation: a cancelled build leaves no process, no partial output and a store the next build can use `just test-m1`, on Linux x86-64: SIGINT and SIGTERM while an action's child sleeps. Exit 130, no process, no partial output, no staging directory, and the next build reuses what finished
+- [x] Recovery: a kill at each publication boundary is followed by a correct build `just test-m1`, on Linux x86-64: SIGKILL at each of 8 boundaries for each of the 3 actions, 24 kills, each followed by a build whose outputs equal the clean build
+- [x] Publish supported hosts, known exclusions, a clean reproduction recipe and benchmark conditions that follow [DESIGN-0007](../design/0007-benchmark-protocol-and-comparison-rules.md) : [tests/m1/README.md](../../tests/m1/README.md). The benchmark data is `bb` alone on the hello fixture in the DESIGN-0007 sample format. It is not the comparison DESIGN-0007 describes, and the page says so
 
 <!--docz:tasks:end-->
 
 <!--docz:criteria:start-->
 #### Success Criteria
 
-- All five tests pass on Linux x86-64 and on macOS arm64
+- All five tests pass on Linux x86-64 and on macOS arm64 *(Linux x86-64: pass, by hand on NixOS and in CI on `ubuntu-latest`. macOS arm64: pass, in CI on `macos-latest`. [the first CI run](https://github.com/donaldgifford/blood-build/actions/runs/53191733693), 2027-01-01, at commit `15ce952`: 47 rows and no mismatch on each)*
 - The publication says which host results came from CI and which from a run by hand
 - The M1 tasks in [IMPL-0002](0002-milestones-and-release-gates.md) are ticked
 
@@ -272,7 +272,9 @@ The paths follow [DESIGN-0006](../design/0006-repository-layout-and-dependency-r
 | `pkg/scheduler/`, `pkg/executor/` | Add | Reservations, the execution contract and outcomes |
 | `pkg/workspace/` | Add | Path identity and the input view |
 | `internal/platform/` | Add | Process and file system calls |
-| `internal/upstream/` | Add | The `blood_core` adapter, only if a phase uses its helpers |
+| `internal/upstream/` | Not added | No phase used a `blood_core` helper. Hashing is `std.hash.blake3` |
+| `internal/storetest/` | Add | A test program that builds the INV-0003 fixture through the store packages |
+| `tests/recovery/`, `tests/m1/` | Add | The recovery matrix, the M1 exit tests, the benchmark and the M1 publication |
 | `fixtures/` | Add | The generator and C fixture with its expected output manifest |
 | `justfile`, `.github/workflows/ci.yml` | Modify | A Blood gate, locally and in CI |
 | `spikes/` | Keep | The spike packages stay as they are, as the record of what was run |
@@ -310,19 +312,21 @@ These are open. This plan does not make them.
 | [ADR-0011](../adr/0011-native-interoperability.md): process control through `std.sys` | Phase 4 | Proposed, with evidence from [INV-0005](../investigation/0005-run-and-cancel-native-tools.md) |
 | [ADR-0007](../adr/0007-worker-scheduling.md): worker scheduling | Phase 5 | Proposed. [INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md) supports one lock for process actions only |
 | [ADR-0003](../adr/0003-core-package-consumption.md): which `blood_core` helpers to reuse behind an adapter | Any phase that hashes or packs | Proposed, with evidence from [INV-0002](../investigation/0002-consume-bloodcore-outside-the-compiler.md) |
-| The manifest format for M1 | Phase 5 | Not decided. [ADR-0009](../adr/0009-build-definition-languages.md) is Proposed and no experiment bears on it |
-| Supported hosts for M1 | Phase 6 | Linux on x86-64 and macOS on Apple silicon. Decided by Donald Gifford on 2026-12-30. Only NixOS on x86-64 has been tested |
-| How macOS is gated | Phase 1 | A GitHub-hosted `macos-latest` runner. Decided by Donald Gifford on 2026-12-30. Not yet tried |
+| The manifest format for M1 | Phase 5 | Phase 5 reads a JSON file, `bb.json`, as a stopgap so that M1 can be demonstrated. It is not a decision about the build definition language: [ADR-0009](../adr/0009-build-definition-languages.md) is still Proposed and no experiment bears on it |
+| Supported hosts for M1 | Phase 6 | Linux on x86-64 and macOS on Apple silicon. Decided by Donald Gifford on 2026-12-30. Tested on NixOS by hand, and on `ubuntu-latest` and `macos-latest` in CI |
+| How macOS is gated | Phase 1 | A GitHub-hosted `macos-latest` runner. Decided by Donald Gifford on 2026-12-30. The job passed on its first run, 2027-01-01 |
 
 ### The second host
 
-macOS on Apple silicon is a supported host for M1. The pinned seed ships a `macos-arm64` build. Nothing has run there yet, and three things stand in the way:
+macOS on Apple silicon is a supported host for M1. The pinned seed ships a `macos-arm64` build. When this plan was written nothing had run there, and three things stood in the way:
 
 - `spikes/lib.sh` downloads the `linux-x86_64` seed only. The engine gate uses the `toolchain:` pin instead, which upstream documents for macOS arm64.
 - The spike runners and packages use Linux interfaces: `/proc/self/status` for peak memory, `pgrep -g`, `sha256sum`, `nproc` and `timeout`.
 - CI runs on `ubuntu-latest` only.
 
-There is no ARM build node of our own. The macOS gate will run on GitHub's hosted `macos-latest` runner, which is Apple silicon. This has not been tried here. Until that job exists and passes, macOS results come from a run by hand on a developer machine, and the publication must say so.
+The engine's own tests avoid the second point: peak memory is `std.perf.peak_rss_bytes`, the process-group check is `pgrep -g`, which both hosts have, and the exit tests use no `sha256sum`, `nproc` or `timeout`. CI has a job on `macos-latest`, which passed on its first run: the unit tests and the M1 exit tests. The recovery matrix runs on Linux only and has not run on macOS.
+
+There is no ARM build node of our own. The macOS gate will run on GitHub's hosted `macos-latest` runner, which is Apple silicon. Every macOS result comes from that runner. Nothing has been run by hand on a Mac.
 
 ### Other dependencies
 

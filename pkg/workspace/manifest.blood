@@ -1,0 +1,107 @@
+/// The manifest: the actions a workspace declares.
+namespace workspace
+
+/// The manifest's file name, at the workspace root.
+pub const MANIFEST: str = "bb.json"
+
+/// One action as written. A tool is a program of the host, named without a directory:
+/// `cc`, `sh`. Arguments, inputs and the output are workspace paths, and the action
+/// runs in a directory that holds its inputs and nothing else.
+@derive(std.Json, Eq)
+pub struct Declared {
+    pub name: str
+    pub tool: str
+    pub args: Vec<str>
+    pub inputs: Vec<str>
+    pub output: str
+    pub cpu: u64 = 1
+    pub memory_mb: u64 = 0
+}
+
+@derive(std.Json, Eq)
+pub struct Manifest {
+    pub version: u64
+    pub actions: Vec<Declared>
+}
+
+@derive(Eq)
+pub enum Invalid {
+    NotJson(str)
+    Version(u64)
+    Action { name: str, why: str }
+}
+
+pub fn Invalid.show(i: Invalid) -> str {
+    match i {
+        .NotJson(why) => "$MANIFEST is not a manifest: $why"
+        .Version(v) => "$MANIFEST has version $v, and this bb reads version 1"
+        .Action { name, why } => "action \"$name\": $why"
+    }
+}
+
+/// One input of an action, by where it comes from and where the action finds it.
+@derive(Eq)
+pub struct Input {
+    pub source: graph.Source
+    pub path: str
+}
+
+/// A checked action: every path is an identity, and an input that another action makes
+/// names that action.
+@derive(Eq)
+pub struct Planned {
+    pub name: str
+    pub tool: str
+    pub args: Vec<str>
+    pub inputs: Vec<Input>
+    pub output: str
+    pub cpu: u64
+    pub memory_mb: u64
+}
+
+priv fn bad(name: str, why: str) -> Invalid { Invalid.Action { name: name.clone(), why: why.clone() } }
+
+priv fn id_of(name: str, what: str, path: str) -> str fails { Invalid } {
+    identity(path) catch { r => fail bad(name, "$what ${r.show()}") }
+}
+
+/// Read the text of a manifest and check it.
+pub fn plan(text: str) -> Vec<Planned> fails { Invalid } {
+    let m: Manifest = std.json.decode<Manifest>(text) catch { e => fail Invalid.NotJson(std.text.show(e)) }
+    if m.version != 1 { fail Invalid.Version(m.version) }
+    let names: Set<str> = []
+    let makers: Map<str, str> = []
+    for a in m.actions {
+        if a.name == "" || a.name.contains(" ") || a.name.contains("/") || a.name.contains("\t") || a.name.contains("\n") {
+            fail bad(a.name, "a name is one word without a slash")
+        }
+        if !names.insert(a.name.clone()) { fail bad(a.name, "two actions have this name") }
+        if a.tool == "" || a.tool.contains("/") { fail bad(a.name, "the tool \"${a.tool}\" must be the name of a host program, without a directory") }
+        if a.cpu == 0 { fail bad(a.name, "an action reserves at least one CPU") }
+        let out = id_of(a.name, "the output", a.output)?
+        if makers.lookup(out) is .Some(other) { fail bad(a.name, "$out is also the output of \"$other\"") }
+        makers.insert(out, a.name.clone())
+    }
+    let planned: Vec<Planned> = []
+    for a in m.actions {
+        let inputs: Vec<Input> = []
+        let seen: Set<str> = []
+        for raw in a.inputs {
+            let path = id_of(a.name, "the input", raw)?
+            if !seen.insert(path.clone()) { fail bad(a.name, "$path is listed twice") }
+            let source: graph.Source = match makers.lookup(path) {
+                .Some(maker) => {
+                    if maker == a.name { fail bad(a.name, "$path is both its input and its output") }
+                    .Output(maker)
+                }
+                .None => .File(path.clone())
+            }
+            inputs.push(Input { source, path })
+        }
+        planned.push(Planned {
+            name: a.name.clone(), tool: a.tool.clone(), args: a.args.clone(), inputs
+            output: id_of(a.name, "the output", a.output)?, cpu: a.cpu, memory_mb: a.memory_mb
+        })
+    }
+    planned
+}

@@ -1,0 +1,33 @@
+/// Test hooks at publication boundaries. They do nothing unless an environment variable
+/// names the point, so a recovery test can stop a real build exactly there. A kill models
+/// a crashed process. Power loss is modelled separately, by the cut sweep in the cache
+/// tests, which also drops what was never synced.
+namespace cas
+
+/// Kill this process with SIGKILL. Nothing runs after it: no buffer flushes and no
+/// cleanup happens.
+pub fn die() needs { std.sys.Process } {
+    // If the signal cannot be sent, exit with the status a SIGKILL gives.
+    try { std.sys.Process.kill(std.sys.Process.pid().to_u64(), 9)? } catch {
+        std.os.Errno { .. } => std.sys.Process.exit(137)
+    }
+    std.sys.Process.exit(137)
+}
+
+/// Die at `point` while publishing `tag` when `BB_FAULT` is `point:tag`.
+pub fn fault(point: str, tag: str) needs { std.sys.Env, std.sys.Process } {
+    if (std.sys.Env.var("BB_FAULT") ?? "") == "$point:$tag" { die() }
+}
+
+/// Wait at `point:tag` when `BB_PAUSE` is `point:tag:GO`. The process writes `GO.ready`,
+/// then sleeps until the file `GO` exists.
+pub fn pause(point: str, tag: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let want = std.sys.Env.var("BB_PAUSE") ?? ""
+    let prefix = "$point:$tag:"
+    if !want.starts_with(prefix) { return }
+    let go = want[prefix.len()..want.len()].clone()
+    std.sys.write_text("$go.ready", "ready\n")?
+    while !std.sys.Fs.exists(go)? {
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}

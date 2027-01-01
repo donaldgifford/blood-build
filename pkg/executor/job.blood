@@ -1,0 +1,190 @@
+/// One command, from start to a report.
+namespace executor
+
+pub struct Job {
+    /// The program and its arguments. The program is named by absolute path.
+    pub argv: Vec<str>
+    /// The whole child environment, as `KEY=VALUE`. Nothing else is inherited.
+    pub env: Vec<str>
+    /// The directory the command runs in. After a success it holds the outputs, and the
+    /// caller removes it with `discard`. After anything else it is already removed.
+    pub stage: str
+    /// Paths relative to `stage` that the command must produce.
+    pub outputs: Vec<str>
+    /// Where the command's stdout and stderr are written, as the files `stdout` and
+    /// `stderr`. It is outside `stage` and is kept whatever the outcome.
+    pub logs: str
+    /// The job is cancelled when this file appears. Empty means never.
+    pub cancel_file: str = ""
+}
+
+/// How the tool itself failed.
+@derive(Eq)
+pub enum Failure {
+    Exit(u8)
+    Signal(u8)
+    /// The tool exited zero without this declared output.
+    MissingOutput(str)
+}
+
+@derive(Eq)
+pub enum Outcome {
+    Succeeded
+    /// The command ran and did not do its job. Running it again will not help.
+    ToolFailed(Failure)
+    /// The user stopped the build. Nothing is wrong with the command.
+    Cancelled
+    /// The engine could not run the command or handle its files. The text says what.
+    Infrastructure(str)
+}
+
+/// One of the command's output streams, kept as a file of raw bytes.
+pub struct Stream {
+    pub path: str
+    pub bytes: u64
+}
+
+/// One declared output as the command left it in the staging directory.
+@derive(Eq)
+pub struct Staged {
+    pub path: str
+    pub bytes: u64
+    pub executable: bool
+}
+
+pub struct Report {
+    pub outcome: Outcome
+    /// The command's process id, which is also its process group. Zero if it never started.
+    pub pid: u32
+    pub stdout: Stream
+    pub stderr: Stream
+    /// The staged output manifest. Empty unless the outcome is `Succeeded`.
+    pub outputs: Vec<Staged>
+    pub elapsed_ns: u64
+}
+
+priv const SLICE_NS: u64 = 20000000
+
+priv fn command_of(job: Job) -> std.sys.Command {
+    let cmd = std.sys.command(job.argv[0])
+    for i in 1..job.argv.len() { std.sys.arg(mut cmd, job.argv[i]) }
+    std.sys.in_dir(mut cmd, job.stage)
+    cmd.env = .Some(job.env.clone())
+    cmd
+}
+
+priv fn stream_of(path: str) -> Stream needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return Stream { path: path.clone(), bytes: 0 } }
+    Stream { path: path.clone(), bytes: std.sys.Fs.stat(path)?.len }
+}
+
+/// The staged output manifest, or the first declared output that is not there.
+priv fn staged(job: Job) -> Result<Vec<Staged>, str> needs { std.sys.Fs } {
+    let found: Vec<Staged> = []
+    for out in job.outputs {
+        let path = "${job.stage}/$out"
+        // An output may be a link. What is stored is the file it leads to.
+        let .Some(st) = cas.real_stat(path) else { return .Err(out.clone()) }
+        if st.kind != .File { return .Err(out.clone()) }
+        found.push(Staged { path: out.clone(), bytes: st.len, executable: (st.mode & 0o111) != 0 })
+    }
+    .Ok(found)
+}
+
+/// Remove a staging directory.
+pub fn discard(stage: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
+}
+
+priv fn what(e: std.sys.IoError) -> str { "${std.text.show(e.kind)} at ${e.path}" }
+
+/// How the command ended, before its outputs are looked at.
+priv enum Ended {
+    Exited(std.sys.Exit)
+    Cancelled
+    Lost(str)
+}
+
+/// Wait for the command or for cancellation, then kill its whole process group. The kill
+/// happens on every path: a command that exits zero and leaves a child behind does not
+/// get to keep it.
+priv fn supervise(move child: std.sys.IoChild, cancel_file: str) -> Ended needs { std.sys.Fs, std.sys.Process } {
+    let ended: Option<Ended> = .None
+    while ended.is_none() {
+        match try child.wait_within(SLICE_NS) {
+            .Ok(.Some(exit)) => ended = .Some(.Exited(exit))
+            .Ok(.None) => {}
+            .Err(e) => ended = .Some(.Lost("waiting for the command: ${what(e)}"))
+        }
+        if ended.is_none() && cancel_file != "" {
+            match try std.sys.Fs.exists(cancel_file) {
+                .Ok(true) => ended = .Some(.Cancelled)
+                .Ok(false) => {}
+                .Err(e) => ended = .Some(.Lost("checking for cancellation: ${what(e)}"))
+            }
+        }
+    }
+    child.abort()
+    ended ?? .Lost("the wait ended without a result")
+}
+
+priv fn conclude(job: Job, ended: Ended) -> (Outcome, Vec<Staged>) needs { std.sys.Fs } {
+    match ended {
+        .Cancelled => (.Cancelled, [])
+        .Lost(why) => (.Infrastructure(why.clone()), [])
+        .Exited(.Signal { number }) => (.ToolFailed(.Signal(number)), [])
+        .Exited(.Unknown) => (.Infrastructure("the command's exit status is unknown"), [])
+        .Exited(.Code { code }) => {
+            if code != 0 { return (.ToolFailed(.Exit(code)), []) }
+            match staged(job) {
+                .Ok(found) => (.Succeeded, found)
+                .Err(missing) => (.ToolFailed(.MissingOutput(missing)), [])
+            }
+        }
+    }
+}
+
+/// Run the job to its end or to cancellation.
+pub fn run(job: Job) -> Report needs { std.sys.Fs, std.sys.Process } {
+    let start = std.perf.now_ns()
+    let out_path = "${job.logs}/stdout"
+    let err_path = "${job.logs}/stderr"
+    let rep = Report {
+        outcome: .Cancelled, pid: 0
+        stdout: Stream { path: out_path.clone(), bytes: 0 }, stderr: Stream { path: err_path.clone(), bytes: 0 }
+        outputs: [], elapsed_ns: 0
+    }
+    let result = try {
+        std.sys.Fs.make_dir_all(job.logs)?
+        // The streams go straight to files, so they are raw bytes of any size and no
+        // process that outlives the command can hold this one waiting on a pipe.
+        let opts = std.sys.SpawnOptions.piped()
+        opts.stdin = .Null
+        opts.stdout = .File { path: out_path.clone() }
+        opts.stderr = .File { path: err_path.clone() }
+        let child = std.sys.spawn_io(command_of(job), opts)?
+        rep.pid = child.pid()
+        let ended = supervise(move child, job.cancel_file)
+        let (outcome, outputs) = conclude(job, ended)
+        rep.outputs = outputs
+        rep.stdout = stream_of(out_path)?
+        rep.stderr = stream_of(err_path)?
+        if !(outcome is .Succeeded) { discard(job.stage)? }
+        outcome
+    }
+    rep.outcome = match result {
+        .Ok(outcome) => outcome
+        .Err(e) => {
+            // Nothing is promoted after an engine failure. The staging directory is
+            // removed if that is still possible.
+            let cleanup = try discard(job.stage)
+            rep.outputs = []
+            match cleanup {
+                .Ok(_) => .Infrastructure(what(e))
+                .Err(again) => .Infrastructure("${what(e)}; then ${what(again)}")
+            }
+        }
+    }
+    rep.elapsed_ns = std.perf.now_ns() - start
+    rep
+}

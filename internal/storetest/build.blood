@@ -1,0 +1,212 @@
+/// One build of the fixture over the store: a query session whose questions are answered
+/// from real files, the result index and the blob store.
+namespace storetest
+
+pub struct Dirs {
+    pub ws: str
+    pub index: cache.Index
+    pub store: cas.Store
+}
+
+/// L, R and F from INV-0003, plus G, which copies a large file. With `switched`, L has
+/// the optional configuration file `cfg`, which replaces its second input.
+pub fn fixture(switched: bool) -> graph.Graph {
+    let l = graph.Action { name: "L", inputs: [.File("a"), .File("b")], spec: "join:" }
+    if switched { l.switch = .Some(graph.Switch { config: "cfg", slot: 1 }) }
+    graph.Graph {
+        actions: [
+            l
+            graph.Action { name: "R", inputs: [.File("c"), .File("d")], spec: "join:" }
+            graph.Action { name: "F", inputs: [.Output("L"), .Output("R")], spec: "join:/" }
+            graph.Action { name: "G", inputs: [.File("big.bin")], spec: "copy" }
+        ]
+    }
+}
+
+pub struct Report {
+    pub executed: Vec<str>
+    pub hits: Vec<str>
+    pub restored: Vec<str>
+    pub rejected: Vec<str>
+    pub conflicts: Vec<str>
+    pub keys: Vec<str>
+    pub outs: Vec<str>
+    pub status: str
+}
+
+pub fn Report.new() -> Report {
+    Report { executed: [], hits: [], restored: [], rejected: [], conflicts: [], keys: [], outs: [], status: "ok" }
+}
+
+/// Strip from the first `#`, then trim.
+pub fn normalize(text: str) -> str {
+    let end = text.find("#") ?? text.len()
+    text[0..end].trim()
+}
+
+/// Files that are read as a configuration, so their text is needed as well as their digest.
+priv fn configs(g: graph.Graph) -> Set<str> {
+    let out: Set<str> = []
+    for a in g.actions {
+        if a.switch is .Some(sw) { let _ = out.insert(sw.config.clone()) }
+    }
+    out
+}
+
+priv fn observe(d: Dirs, path: str, is_config: bool) -> query.FileNow needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let full = "${d.ws}/$path"
+    if !std.sys.Fs.exists(full)? { return query.FileNow { digest: .None } }
+    let digest = cas.hash_file(full)?
+    if !is_config { return query.FileNow { digest: .Some(digest) } }
+    query.FileNow { digest: .Some(digest), target: .Some(normalize(std.sys.Fs.read_text(full)?)) }
+}
+
+/// The action body. A join reads each input and joins the normalized texts. A copy
+/// streams its one file input.
+priv fn body_of(d: Dirs, a: graph.Action, reads: Vec<query.Read>) -> cas.Body needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let skip: u64 = if a.switch.is_some() { 1 } else { 0 }
+    if a.spec == "copy" {
+        if reads[skip].source is .File(path) { return .File("${d.ws}/$path") }
+    }
+    let parts: Vec<str> = []
+    for i in skip..reads.len() {
+        let r = reads[i].clone()
+        let path = match r.source {
+            .File(p) => "${d.ws}/$p"
+            .Output(_) => match r.seen {
+                .Present(digest) => d.store.blob(digest)
+                .Absent => ""
+            }
+        }
+        parts.push(normalize(std.sys.Fs.read_text(path)?))
+    }
+    let out = std.text.join(parts, a.spec[5..a.spec.len()].clone())
+    // A stand-in for an action that is not deterministic.
+    out.push(std.sys.Env.var("BB_SALT") ?? "")
+    .Bytes(std.bytes.of_str(out))
+}
+
+/// Answer one `Run`: use the stored result for exactly this definition and these reads
+/// when its blob is intact, or run the action and publish what it made.
+priv fn run_one(d: Dirs, a: graph.Action, reads: Vec<query.Read>, mut rep: Report) -> query.Ran needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let subject = cache.subject_of(a.definition(), reads)
+    let key = cache.key_of(subject)
+    rep.keys.push("${a.name}=$key")
+
+    let found: Option<cache.Output> = .None
+    if d.index.lookup(key)? is .Some(named) {
+        if d.store.intact(named.digest)? {
+            found = .Some(named)
+            rep.hits.push(a.name.clone())
+        } else {
+            rep.rejected.push(a.name.clone())
+        }
+    }
+    let ran = found.is_none()
+    let output = found ?? {
+        let body = body_of(d, a, reads)?
+        rep.executed.push(a.name.clone())
+        let made = cache.Output { digest: d.store.install(a.name, body)? }
+        match d.index.commit(d.store, a.name, subject, made)? {
+            .Written => made
+            .Conflict(kept) => {
+                rep.conflicts.push("${a.name}:kept=${kept.digest}:ours=${made.digest}")
+                kept
+            }
+        }
+    }
+    if d.store.materialize(output.digest, "${d.ws}/out/${a.name}", output.executable)? {
+        rep.restored.push(a.name.clone())
+    }
+    rep.outs.push("${a.name}=${output.digest}")
+    if ran { return .Built(output.digest) }
+    .Cached(output.digest)
+}
+
+priv fn drive(d: Dirs, g: graph.Graph, mut rep: Report) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, graph.Fault } {
+    d.store.prepare()?
+    d.index.prepare()?
+    std.sys.Fs.make_dir_all("${d.ws}/out")?
+    let names: Vec<str> = []
+    for a in g.actions { names.push(a.name.clone()) }
+    let cfgs = configs(g)
+    let e = query.Engine.new()
+    let s = query.Session.new(names)
+    loop {
+        match s.next(e, g)? {
+            .Observe(path) => s.file(path, observe(d, path, cfgs.contains(path))?)
+            .Run { name, reads } => {
+                let ran = run_one(d, g.find(name)?, reads, mut rep)?
+                s.ran(mut e, name, ran)
+            }
+            .Wait => break
+            .Done => break
+        }
+    }
+    for n in names {
+        if s.outcome(n) is .Some(.Missing(path)) {
+            rep.status = "missing input $path"
+            break
+        }
+    }
+}
+
+pub fn build(d: Dirs, g: graph.Graph, mut rep: Report) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    try { drive(d, g, mut rep)? } catch {
+        std.sys.IoError { kind, path } => {
+            let _ = kind
+            rep.status = "io error at $path"
+        }
+        std.Malformed { .. } => rep.status = "an input is not text"
+        graph.Fault.Cycle(path) => rep.status = "cycle ${std.text.join(path, " > ")}"
+        graph.Fault.UnknownAction(name) => rep.status = "unknown action $name"
+    }
+}
+
+@derive(Copy)
+pub struct Reclaimed {
+    pub temporaries: u64
+    pub blobs: u64
+    pub records: u64
+}
+
+/// Remove temporary files, records that do not name an intact blob, and blobs that no
+/// record names. With `evict` every record and blob goes.
+pub fn collect(d: Dirs, evict: bool) -> Reclaimed needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Reclaimed { temporaries: d.store.sweep()? + d.index.sweep()?, blobs: 0, records: 0 }
+    let live: Set<str> = []
+    for key in d.index.keys()? {
+        let keep: Option<cache.Output> = if evict { .None } else { d.index.lookup(key)? }
+        let kept = if keep is .Some(named) {
+            if d.store.intact(named.digest)? {
+                let _ = live.insert(named.digest.clone())
+                true
+            } else { false }
+        } else { false }
+        if !kept {
+            d.index.remove(key)?
+            out.records += 1
+        }
+    }
+    out.blobs = d.store.drop_unreferenced(live)?
+    out
+}
+
+/// Every problem in the store: a record that is not whole, or one that names bytes that
+/// are not there.
+pub fn audit(d: Dirs) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let problems: Vec<str> = []
+    for key in d.index.keys()? {
+        let .Some(named) = d.index.lookup(key)? else {
+            problems.push("record $key is not whole")
+            continue
+        }
+        let path = d.store.blob(named.digest)
+        if !std.sys.Fs.exists(path)? {
+            problems.push("record $key names a missing blob")
+        } else if cas.hash_file(path)? != named.digest {
+            problems.push("record $key names a blob with other bytes")
+        }
+    }
+    problems
+}

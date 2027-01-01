@@ -1,0 +1,366 @@
+/// One build: the query session decides what must run, the pool decides what may start,
+/// the executor runs it and the store keeps the result.
+namespace bb
+
+/// Exit statuses. They are part of the command's interface.
+pub const EXIT_OK: u8 = 0
+/// An action failed, or an input is missing.
+pub const EXIT_FAILED: u8 = 1
+/// The command line or the manifest cannot be used.
+pub const EXIT_USAGE: u8 = 2
+/// The engine could not do its own work.
+pub const EXIT_BROKEN: u8 = 3
+/// The user stopped the build.
+pub const EXIT_CANCELLED: u8 = 130
+
+pub enum Stop {
+    Failed
+    Cancelled
+    Broken(str)
+}
+
+/// An action that has to run.
+priv struct Work {
+    name: str
+    subject: str
+    reads: Vec<query.Read>
+}
+
+/// How one run ended.
+priv struct Ended {
+    outcome: executor.Outcome
+    output: Option<cache.Output> = .None
+    elapsed_ns: u64 = 0
+    stderr: str = ""
+}
+
+/// Everything the workers share, behind one lock.
+priv struct State {
+    session: query.Session
+    engine: query.Engine
+    pool: scheduler.Pool
+    work: Map<str, Work>
+    /// Workers that have not finished.
+    live: u64
+    stop: Option<Stop> = .None
+    ran: u64 = 0
+    hits: u64 = 0
+}
+
+priv enum Todo {
+    Run(Work)
+    Wait
+    Exit
+}
+
+pub struct Summary {
+    pub stop: Option<Stop>
+    pub ran: u64
+    pub hits: u64
+    pub missing: Vec<str>
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("bb: cannot write to stdout") }
+}
+
+priv fn what(e: std.sys.IoError) -> str { "${std.text.show(e.kind)} at ${e.path}" }
+
+priv fn make_parent(root: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = workspace.parent(id)
+    std.sys.Fs.make_dir_all(if dir == "" { root.clone() } else { "$root/$dir" })?
+}
+
+priv fn sealed(o: cache.Output) -> str {
+    workspace.Sealed { digest: o.digest.clone(), executable: o.executable }.text()
+}
+
+/// Put an action's output where the manifest says it goes.
+priv fn land(p: Plan, id: str, o: cache.Output) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    make_parent(p.view.root, id)?
+    let _ = p.store.materialize(o.digest, p.view.at(id), o.executable)?
+}
+
+/// An action the session wants run. A stored result for exactly this definition and
+/// these reads answers it. Anything else goes to the pool.
+priv fn offer(mut s: State, p: Plan, name: str, reads: Vec<query.Read>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(unit) = p.units.get_view(name) else {
+        s.stop = .Some(.Broken("the session named an action the manifest does not have: $name"))
+        return
+    }
+    let subject = cache.subject_of(unit.definition, reads)
+    let key = cache.key_of(subject)
+    if p.keys { say("key $name $key") }
+    if p.index.lookup(key)? is .Some(found) {
+        if p.store.intact(found.digest)? {
+            land(p, unit.planned.output, found)?
+            s.hits += 1
+            let text = sealed(found)
+            s.session.ran(mut s.engine, name, .Cached(text))
+            return
+        }
+    }
+    if !s.pool.offer(name, scheduler.Cost { cpu: unit.planned.cpu, memory_mb: unit.planned.memory_mb }) {
+        say("failed $name: it reserves ${unit.planned.cpu} CPUs and ${unit.planned.memory_mb} MB, more than this build may use")
+        s.stop = .Some(.Failed)
+        return
+    }
+    s.work.insert(name.clone(), Work { name: name.clone(), subject, reads: reads.clone() })
+}
+
+priv fn step(mut s: State, p: Plan) -> Todo needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    loop {
+        if s.stop.is_some() { return .Exit }
+        match s.pool.pick() {
+            .Start(name) => {
+                if s.work.remove(name) is .Some(w) { return .Run(w) }
+                s.pool.release(name)
+                continue
+            }
+            .Full => return .Wait
+            .Empty => {}
+        }
+        let asked = try s.session.next(s.engine, p.graph)
+        match asked {
+            .Err(fault) => {
+                s.stop = .Some(.Broken(fault.show()))
+                return .Exit
+            }
+            .Ok(.Observe(path)) => {
+                let digest: Option<str> = match p.view.observe(path)? {
+                    .Some(seen) => .Some(seen.text())
+                    .None => .None
+                }
+                s.session.file(path, query.FileNow { digest })
+            }
+            .Ok(.Run { name, reads }) => offer(mut s, p, name, reads)?
+            .Ok(.Wait) => {
+                if s.pool.running() == 0 && s.pool.waiting() == 0 {
+                    s.stop = .Some(.Broken("nothing is running and nothing can start"))
+                    return .Exit
+                }
+                return .Wait
+            }
+            .Ok(.Done) => return .Exit
+        }
+    }
+}
+
+/// What this worker does next. Called with the lock held.
+priv fn advance(mut s: State, p: Plan) -> Todo needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    match try step(mut s, p) {
+        .Ok(todo) => todo
+        .Err(e) => {
+            s.stop = .Some(.Broken(what(e)))
+            .Exit
+        }
+    }
+}
+
+priv fn stage_of(p: Plan, name: str) -> str needs { std.sys.Process } {
+    "${p.state}/stage/$name.${std.sys.Process.pid()}"
+}
+
+/// Run one action: stage its inputs, run its command, store and land its output.
+priv fn attempt(p: Plan, w: Work, unit: Unit) -> Ended needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let stage = stage_of(p, w.name)
+    executor.discard(stage)?
+    std.sys.Fs.make_dir_all(stage)?
+    for r in w.reads {
+        let .Present(text) = r.seen.clone() else { continue }
+        let seen = workspace.unseal(text)
+        match r.source {
+            .File(id) => {
+                make_parent(stage, id)?
+                if !p.view.place(id, seen, "$stage/$id")? {
+                    executor.discard(stage)?
+                    return Ended { outcome: .Infrastructure("the input $id changed while the build was running") }
+                }
+            }
+            .Output(dep) => {
+                let .Some(maker) = p.units.get_view(dep) else { continue }
+                make_parent(stage, maker.planned.output)?
+                let _ = p.store.materialize(seen.digest, "$stage/${maker.planned.output}", seen.executable)?
+            }
+        }
+    }
+    let out = unit.planned.output.clone()
+    make_parent(stage, out)?
+    let rep = executor.run(executor.Job {
+        argv: unit.argv.clone(), env: p.env.clone(), stage: stage.clone(), outputs: [out.clone()]
+        logs: "${p.state}/logs/${w.name}", cancel_file: p.cancel_file.clone()
+    })
+    let ended = Ended { outcome: rep.outcome, elapsed_ns: rep.elapsed_ns, stderr: rep.stderr.path.clone() }
+    if !(ended.outcome is .Succeeded) { return ended }
+
+    // The publication order of INV-0004: the blob, then the record, then the workspace.
+    let digest = p.store.install(w.name, .File("$stage/$out"))?
+    let made = cache.Output { digest, executable: rep.outputs[0].executable }
+    let kept = match p.index.commit(p.store, w.name, w.subject, made)? {
+        .Written => made
+        .Conflict(first) => first
+    }
+    land(p, out, kept)?
+    executor.discard(stage)?
+    ended.output = .Some(kept)
+    ended
+}
+
+priv fn execute(p: Plan, w: Work) -> Ended needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(unit) = p.units.get_cloned(w.name) else {
+        return Ended { outcome: .Infrastructure("no such action: ${w.name}") }
+    }
+    let hooks = std.sys.EnvMap.from(p.hooks) catch { std.Malformed { .. } => std.sys.EnvMap.empty() }
+    let tried = provide { std.sys.Env.Fixed(move hooks) } { try attempt(p, w, unit) }
+    match tried {
+        .Ok(ended) => ended
+        .Err(e) => {
+            // Nothing half-made stays behind, if it can still be removed.
+            match try executor.discard(stage_of(p, w.name)) {
+                .Ok(_) => Ended { outcome: .Infrastructure(what(e)) }
+                .Err(again) => Ended { outcome: .Infrastructure("${what(e)}; then ${what(again)}") }
+            }
+        }
+    }
+}
+
+priv fn show_failure(f: executor.Failure) -> str {
+    match f {
+        .Exit(code) => "exit $code"
+        .Signal(n) => "signal $n"
+        .MissingOutput(path) => "it exited 0 without making $path"
+    }
+}
+
+/// Record how an action ended. Called with the lock held.
+priv fn settle(mut s: State, w: Work, ended: Ended) needs { std.sys.Fs, std.sys.Stdio } {
+    s.pool.release(w.name)
+    match ended.outcome {
+        .Succeeded => {
+            let .Some(output) = ended.output.clone() else {
+                s.stop = .Some(.Broken("${w.name} succeeded without an output"))
+                return
+            }
+            s.ran += 1
+            say("ran ${w.name} in ${ended.elapsed_ns / 1000000} ms")
+            s.session.ran(mut s.engine, w.name, .Built(sealed(output)))
+        }
+        .ToolFailed(failure) => {
+            let why = show_failure(failure)
+            say("failed ${w.name}: $why")
+            let text: Option<str> = try std.sys.Fs.read_text(ended.stderr)
+            if text is .Some(t) {
+                if t != "" { std.sys.Stdio.eprintln(t.trim()) }
+            }
+            std.sys.Stdio.eprintln("bb: the output of ${w.name} is in ${ended.stderr}")
+            s.session.ran(mut s.engine, w.name, .Failed(why))
+            if s.stop.is_none() { s.stop = .Some(.Failed) }
+        }
+        .Cancelled => {
+            s.session.ran(mut s.engine, w.name, .Failed("cancelled"))
+            s.stop = .Some(.Cancelled)
+        }
+        .Infrastructure(why) => {
+            s.session.ran(mut s.engine, w.name, .Failed(why.clone()))
+            if !(s.stop is .Some(.Cancelled)) { s.stop = .Some(.Broken("${w.name}: $why")) }
+        }
+    }
+}
+
+priv fn worker(p: Plan, state: std.sync.Mutex<State>) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    loop {
+        match (state.with { mut s => advance(mut s, p) }) {
+            .Exit => break
+            .Wait => try { std.tasks.sleep(std.time.millis(2))? } catch { std.tasks.Cancelled { .. } => break }
+            .Run(w) => {
+                let ended = execute(p, w)
+                state.with { mut s => settle(mut s, w, ended) }
+            }
+        }
+    }
+    state.with { mut s => s.live -= 1 }
+}
+
+/// Turn a signal into a cancellation: every running action sees the cancel file and
+/// kills its process group, and no worker starts another.
+///
+/// It runs on the thread that opened the watcher, beside the workers, until the last
+/// worker has finished.
+priv fn watch(p: Plan, state: std.sync.Mutex<State>, signals: std.sys.SignalWatcher) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Signals, std.sys.Stdio } {
+    loop {
+        if (state.with { mut s => s.live == 0 }) { break }
+        let seen: Option<Option<std.sys.Signal>> = try std.sys.Signals.try_recv(signals)
+        let got: Option<std.sys.Signal> = seen ?? .None
+        if got.is_some() {
+            try { std.sys.write_text(p.cancel_file, "cancel\n")? } catch {
+                std.sys.IoError { .. } => std.sys.Stdio.eprintln("bb: cannot write ${p.cancel_file}")
+            }
+            state.with { mut s => s.stop = .Some(.Cancelled) }
+        }
+        try { std.tasks.sleep(std.time.millis(2))? } catch { std.tasks.Cancelled { .. } => break }
+    }
+}
+
+/// Whether a process with this id exists.
+priv fn alive(pid: u64) -> bool needs { std.sys.Process } {
+    match try std.sys.Process.kill(pid, 0) {
+        .Ok(_) => true
+        // Not being allowed to signal a process still means it is there.
+        .Err(e) => e.code != std.os.ESRCH
+    }
+}
+
+/// Remove the staging directories of builds that were killed. A staging directory ends
+/// in the id of the process that made it, and a build that is still running keeps its own.
+priv fn sweep_stages(dir: str) -> u64 needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let removed: u64 = 0
+    for entry in std.sys.Fs.list(dir)? {
+        let parts = entry.name.split(".")
+        let pid: Option<u64> = try std.num.parse_u64(parts[parts.len() - 1])
+        let .Some(owner) = pid else { continue }
+        if owner == std.sys.Process.pid().to_u64() || alive(owner) { continue }
+        std.sys.Fs.remove_tree("$dir/${entry.name}")?
+        removed += 1
+    }
+    removed
+}
+
+/// Build the plan's targets.
+pub fn build(p: Plan) -> Summary needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { std.sys.IoError } {
+    p.store.prepare()?
+    p.index.prepare()?
+    std.sys.Fs.make_dir_all("${p.state}/stage")?
+    let _ = sweep_stages("${p.state}/stage")?
+    let record = "name\tpath\tdigest\n"
+    for t in p.tools {
+        say("bb: host tool ${t.name} is ${t.path}, digest ${t.digest[0..12]}. It is a local dependency: this build is not hermetic.")
+        record.push("${t.name}\t${t.path}\t${t.digest}\n")
+    }
+    std.sys.write_text("${p.state}/host-tools.tsv", record)?
+
+    // The task pool runs at most 64 workers.
+    let workers = std.num.clamp(p.limits.cpu, 1, 64)
+    // Opened before any worker starts, so that every thread has the signals blocked.
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    let state = std.sync.Mutex.new(State {
+        session: query.Session.new(p.targets), engine: query.Engine.new()
+        pool: scheduler.Pool.new(p.limits), work: [], live: workers
+    })
+    scope {
+        let pool = fork { std.tasks.for_n_unordered(workers, workers) { _ => worker(p, state) } }
+        watch(p, state, signals)
+        std.tasks.Task.join_ok(move pool)
+    }
+    let closed = try std.sys.Signals.close(move signals)
+    let last = std.sync.Mutex.into_inner(move state)
+    if std.sys.Fs.exists(p.cancel_file)? { std.sys.Fs.remove(p.cancel_file)? }
+    closed?
+
+    let missing: Vec<str> = []
+    for t in p.targets {
+        if last.session.outcome(t) is .Some(.Missing(path)) {
+            if !missing.contains(path) { missing.push(path.clone()) }
+        }
+    }
+    Summary { stop: last.stop, ran: last.ran, hits: last.hits, missing }
+}

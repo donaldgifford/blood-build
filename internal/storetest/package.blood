@@ -1,0 +1,14 @@
+/// A test program that builds the INV-0003 fixture through the real store, so that a
+/// recovery test can kill it at a publication boundary and start it again.
+Package {
+    name: "storetest"
+    src: "."
+    entry: "storetest.main"
+    deps: [
+        Dep { name: "cas", caps: [.Fs, .Env, .Process, .Clock] }
+        Dep { name: "cache", caps: [.Fs, .Env, .Process, .Clock] }
+        Dep { name: "graph" }
+        Dep { name: "query" }
+    ]
+    caps: [.Stdio, .Fs, .Env, .Process, .Clock]
+}

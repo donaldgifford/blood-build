@@ -1,0 +1,5 @@
+scenario	trials	median_ms	p95_ms	min_ms	max_ms	actions_run	cache_hits	peak_mib_max
+fresh	30	116.8	166.1	108.7	176.8	3	0	96.1
+noop	30	30.3	30.6	13.8	30.7	0	3	2.9
+equivalent-output	30	75.1	110.2	55.5	112.2	1	2	96.1
+restore-outputs	30	12.9	13.5	12.3	13.7	0	3	2.9

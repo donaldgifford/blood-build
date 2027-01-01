@@ -1,0 +1,8 @@
+/// Runs one command in a staging directory and reports how it ended.
+Package {
+    name: "executor"
+    src: "."
+    deps: [Dep { name: "cas", caps: [.Fs, .Env, .Process, .Clock] }]
+    test_deps: [Dep { name: "platform", caps: [.Fs, .Process] }]
+    caps: [.Fs, .Env, .Process, .Clock]
+}

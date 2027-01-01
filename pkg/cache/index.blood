@@ -1,0 +1,173 @@
+/// Result records and how one is committed.
+///
+/// A record is the persisted memo of one successful run: the action's definition and
+/// every read it made, with what the run produced. Its key is the digest of the definition
+/// and the reads, so a record can only answer for exactly those. A record is committed
+/// after its blob is durable: write a temporary file and sync it, rename it to its key
+/// under a lock, then sync the directory.
+namespace cache
+
+pub struct Index {
+    pub root: str
+}
+
+/// What an action produced: the blob, and whether the file is executable.
+@derive(Eq)
+pub struct Output {
+    pub digest: str
+    pub executable: bool = false
+}
+
+priv const MAGIC: str = "bb.result.v1"
+
+pub fn Index.entry(i: Index, key: str) -> str { "${i.root}/ac/$key" }
+
+priv fn Index.tmp(i: Index) -> str { "${i.root}/tmp" }
+
+pub fn Index.prepare(i: Index) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${i.root}/ac")?
+    std.sys.Fs.make_dir_all(i.tmp())?
+}
+
+priv fn put(mut out: str, field: str) {
+    std.text.push_u64(mut out, field.len())
+    out.push(":")
+    out.push(field)
+}
+
+/// The definition and the reads as one text, every field length-prefixed. An absent read
+/// is part of it, so a file that appears changes the key. Paths are workspace-relative,
+/// so the text does not change when the workspace moves.
+pub fn subject_of(definition: str, reads: Vec<query.Read>) -> str {
+    let out = "bb.action.v1\n"
+    put(mut out, definition)
+    for r in reads {
+        match r.source {
+            .File(path) => {
+                out.push("f")
+                put(mut out, path)
+            }
+            .Output(dep) => {
+                out.push("o")
+                put(mut out, dep)
+            }
+        }
+        match r.seen {
+            .Absent => out.push("-")
+            .Present(digest) => {
+                out.push("=")
+                put(mut out, digest)
+            }
+        }
+    }
+    out
+}
+
+pub fn key_of(subject: str) -> str { cas.hash_bytes(std.bytes.of_str(subject)) }
+
+priv fn encode(subject: str, output: Output) -> str {
+    let out = "$MAGIC ${subject.len()}\n"
+    out.push(subject)
+    out.push("\nout ${output.digest} ${if output.executable { "x" } else { "-" }}\nend\n")
+    out
+}
+
+priv fn is_digest(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let hex = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+        if !hex { return false }
+    }
+    true
+}
+
+/// Read a record back. Anything that is not a whole, well-formed record whose subject
+/// hashes to `key` is no record: a truncated file, other bytes, or a record for another
+/// key all give `.None`.
+priv fn decode(key: str, bytes: [u8]) -> Option<Output> {
+    let nl: u64 = for i in 0..bytes.len() {
+        if bytes[i] == '\n' { break i }
+    } else { return .None }
+    let header = std.text.from_utf8_slice(bytes[0..nl]) catch { std.Malformed { .. } => return .None }
+    let parts = header.split(" ")
+    if parts.len() != 2 || parts[0] != MAGIC { return .None }
+    let len = std.num.parse_u64(parts[1]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let start = nl + 1
+    if len > bytes.len() || start + len >= bytes.len() { return .None }
+    if cas.hash_bytes(bytes[start..start + len]) != key { return .None }
+    let tail = std.text.from_utf8_slice(bytes[start + len..bytes.len()]) catch { std.Malformed { .. } => return .None }
+    let words = tail.split(" ")
+    if words.len() != 3 || words[0] != "\nout" || !is_digest(words[1]) { return .None }
+    if words[2] == "x\nend\n" { return .Some(Output { digest: words[1].clone(), executable: true }) }
+    if words[2] == "-\nend\n" { return .Some(Output { digest: words[1].clone() }) }
+    .None
+}
+
+/// The output recorded for `key`, if there is a whole record for it. The caller still
+/// checks that the blob is intact before using it.
+pub fn Index.lookup(i: Index, key: str) -> Option<Output> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = i.entry(key)
+    if !std.sys.Fs.exists(path)? { return .None }
+    decode(key, std.sys.Fs.read(path)?)
+}
+
+pub enum Commit {
+    Written
+    /// Another publisher committed a different output for this key first. It is kept.
+    Conflict(Output)
+}
+
+/// Commit `key -> output`. One lock serializes publishers. A whole record that names a
+/// different, intact blob wins and is reported as a conflict.
+pub fn Index.commit(i: Index, store: cas.Store, tag: str, subject: str, output: Output) -> Commit needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let key = key_of(subject)
+    std.sys.Fs.with_lock("${i.root}/lock", .Exclusive) {
+        if i.lookup(key)? is .Some(kept) {
+            if kept != output && store.intact(kept.digest)? { return Commit.Conflict(kept) }
+        }
+        let tmp = "${i.tmp()}/${std.sys.Process.pid()}-$key"
+        let text = encode(subject, output)
+        let half = text.len() / 2
+        let fd = std.sys.Fs.open(tmp, .Truncate)?
+        let r = try {
+            std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of()[0..half])?
+            cas.fault("mid-manifest", tag)
+            std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of()[half..text.len()])?
+            std.sys.Fs.sync(fd, .Stable)?
+        }
+        std.sys.Fs.close_quiet(move fd)
+        r?
+        cas.fault("before-commit", tag)
+        std.sys.Fs.rename(tmp, i.entry(key))?
+        cas.fault("after-commit", tag)
+        // Until the directory is synced, a power loss can lose the rename.
+        cas.sync_dir("${i.root}/ac")?
+        cas.fault("after-commit-sync", tag)
+        Commit.Written
+    }?
+}
+
+/// Every key that has a file, whole or not.
+pub fn Index.keys(i: Index) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list("${i.root}/ac")? { out.push(e.name.clone()) }
+    out
+}
+
+pub fn Index.remove(i: Index, key: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove(i.entry(key))?
+}
+
+/// Remove every temporary file. Returns how many there were.
+pub fn Index.sweep(i: Index) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 0
+    for e in std.sys.Fs.list(i.tmp())? {
+        std.sys.Fs.remove("${i.tmp()}/${e.name}")?
+        n += 1
+    }
+    n
+}

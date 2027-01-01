@@ -1,0 +1,20 @@
+Conditions of the recorded run, 2027-01-01. A run by hand, not by CI.
+
+host            Linux x86-64, NixOS, kernel 6.18.68
+cpu             Intel Core i9-9900K, 16 logical CPUs
+memory          32 GiB
+storage         btrfs, for the workspace, the store and the compiler
+power policy    intel_pstate, governor powersave. Not frozen
+cpu affinity    not set
+memory limit    none
+page cache      warm. Not dropped between trials
+load            about 0.3 before the run, on a desktop in use
+blood           blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)
+cc              clang version 21.1.8, the Nix wrapper
+gnu time        1.10
+bb              built by `blood build bb.main`, release mode, at commit e0252c162ad6
+workers         --jobs 4
+fixture         fixtures/hello: three actions, two of them one cc process each
+warmups         3 for each scenario, not timed
+trials          30 for each scenario
+tool order      one tool, so no order to randomize

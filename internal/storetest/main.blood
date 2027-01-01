@@ -1,0 +1,126 @@
+namespace storetest
+
+priv fn list(names: Vec<str>) -> str {
+    if names.len() == 0 { return "none" }
+    std.text.join(names, ",")
+}
+
+/// The peak resident set of this process in kilobytes, where the host reports one.
+priv fn peak_kb() -> str needs { std.sys.Fs } {
+    let status = std.sys.Fs.read_text("/proc/self/status") catch {
+        std.sys.IoError { .. } => return "unknown"
+        std.Malformed { .. } => return "unknown"
+    }
+    for line in status.lines() {
+        if line.starts_with("VmHWM:") { return line[6..line.len()].clone().replace("kB", "").trim() }
+    }
+    "unknown"
+}
+
+priv fn dirs(ws: str, meta: str, store: str) -> Dirs {
+    Dirs { ws: ws.clone(), index: cache.Index { root: meta.clone() }, store: cas.Store { root: store.clone() } }
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(text) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("storetest: cannot write to stdout") }
+}
+
+priv fn run_build(d: Dirs) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let rep = Report.new()
+    build(d, fixture((std.sys.Env.var("BB_GRAPH") ?? "") == "switch"), mut rep)
+    let out = "status\t${rep.status}\n"
+    out.push("executed\t${list(rep.executed)}\n")
+    out.push("hits\t${list(rep.hits)}\n")
+    out.push("restored\t${list(rep.restored)}\n")
+    out.push("rejected\t${list(rep.rejected)}\n")
+    out.push("conflicts\t${list(rep.conflicts)}\n")
+    for k in rep.keys { out.push("key\t$k\n") }
+    for o in rep.outs { out.push("out\t$o\n") }
+    let result = std.sys.Fs.read_text("${d.ws}/out/F") catch {
+        std.sys.IoError { .. } => "unreadable"
+        std.Malformed { .. } => "unreadable"
+    }
+    out.push("result\t$result\n")
+    out.push("peak_kb\t${peak_kb()}\n")
+    say(out)
+    if rep.status == "ok" { 0 } else { 3 }
+}
+
+/// Open a blob, signal readiness, wait for the go file, then read and verify it.
+priv fn run_hold(store: cas.Store, digest: str, go: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(store.blob(digest))? {
+        say("reader\tmissing\n")
+        return 4
+    }
+    let fd = std.sys.Fs.open(store.blob(digest), .Read)?
+    let r = try {
+        std.sys.write_text("$go.ready", "ready\n")?
+        while !std.sys.Fs.exists(go)? { std.sys.Clock.sleep(std.time.millis(10)) }
+        cas.hash_fd(fd)?
+    }
+    std.sys.Fs.close_quiet(move fd)
+    let got = r?
+    say("reader\t${if got == digest { "complete" } else { "mismatch" }}\n")
+    if got == digest { 0 } else { 5 }
+}
+
+/// Time `n` full verifications of a blob against `n` checks that it exists.
+priv fn run_verify_cost(store: cas.Store, digest: str, n: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.stat(store.blob(digest))?.len
+    let t0 = std.perf.now_ns()
+    for _ in 0..n {
+        if !store.intact(digest)? { return 5 }
+    }
+    let t1 = std.perf.now_ns()
+    for _ in 0..n {
+        if !std.sys.Fs.exists(store.blob(digest))? { return 5 }
+    }
+    let t2 = std.perf.now_ns()
+    say("bytes\t$bytes\nverify_ns\t${(t1 - t0) / n}\nexists_ns\t${(t2 - t1) / n}\n")
+    0
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let n = args.len()
+    if n == 4 && args[0] == "build" { return run_build(dirs(args[1], args[2], args[3])) }
+    if n >= 3 && args[0] == "collect" {
+        let r = collect(dirs("", args[1], args[2]), n == 4 && args[3] == "evict")?
+        say("temporaries\t${r.temporaries}\nblobs\t${r.blobs}\nrecords\t${r.records}\n")
+        return 0
+    }
+    if n == 3 && args[0] == "audit" {
+        let problems = audit(dirs("", args[1], args[2]))?
+        for p in problems { say("$p\n") }
+        return if problems.len() == 0 { 0 } else { 6 }
+    }
+    if n == 4 && args[0] == "hold" { return run_hold(cas.Store { root: args[1].clone() }, args[2], args[3])? }
+    if n == 2 && args[0] == "hash" {
+        say("${cas.hash_file(args[1])?}\n")
+        return 0
+    }
+    if n == 4 && args[0] == "verify-cost" {
+        return run_verify_cost(cas.Store { root: args[1].clone() }, args[2], std.num.parse_u64(args[3])?)?
+    }
+    std.sys.Stdio.eprintln("usage: storetest build WS META CAS | collect META CAS [evict] | audit META CAS | hold CAS DIGEST GO | hash FILE | verify-cost CAS DIGEST N")
+    64
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run(std.os.args()) catch {
+            std.sys.IoError { kind, path } => {
+                let _ = kind
+                std.sys.Stdio.eprintln("storetest: io error at $path")
+                2
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("storetest: malformed input")
+                2
+            }
+            std.Overflow { .. } => {
+                std.sys.Stdio.eprintln("storetest: number out of range")
+                2
+            }
+        }
+    }
+}

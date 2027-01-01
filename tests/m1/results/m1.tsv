@@ -1,0 +1,48 @@
+test	check	expected	observed	verdict
+Build	the fixture, in an empty workspace	3 ran, expected outputs, hello prints the text	exit 0, ran greeting,hello,object, hello from blood-build	MATCH
+Clean parity	warm build after an edit against a clean build of the edit	same paths, bytes and executable bits	ran greeting,hello,object, hello again	MATCH
+Clean parity	warm build after the edit is undone against the clean build	same paths, bytes and executable bits, nothing ran	ran none, hello from blood-build	MATCH
+Clean parity	add a comment to main.c	only the compile runs, same outputs	ran object	MATCH
+Clean parity	delete one output, damage one, change one's mode	all three put back, nothing ran	ran none	MATCH
+No-op	repeat the build	nothing runs, no output is rewritten	ran none, rewrote nothing	MATCH
+Relocation	copy the workspace and its store to another path	the same keys, nothing runs	3 keys, ran none	MATCH
+Relocation	a second workspace at another path with the same store	the same keys, nothing runs, same outputs	ran none	MATCH
+Cancellation	SIGINT while an action's child sleeps	exit 130, no process, no partial output, no staging directory	exit 130, 1 child before, 0 after, 0 staging directories	MATCH
+Cancellation	build again after SIGINT	the finished action is reused, the cancelled one runs	exit 0, ran slow	MATCH
+Cancellation	SIGTERM while an action's child sleeps	exit 130, no process, no partial output, no staging directory	exit 130, 1 child before, 0 after, 0 staging directories	MATCH
+Cancellation	build again after SIGTERM	the finished action is reused, the cancelled one runs	exit 0, ran slow	MATCH
+Recovery	kill at mid-blob of greeting, then build	a correct build	killed with 137, then ran greeting,hello,object	MATCH
+Recovery	kill at mid-blob of object, then build	a correct build	killed with 137, then ran hello,object	MATCH
+Recovery	kill at mid-blob of hello, then build	a correct build	killed with 137, then ran hello	MATCH
+Recovery	kill at before-install of greeting, then build	a correct build	killed with 137, then ran greeting,hello,object	MATCH
+Recovery	kill at before-install of object, then build	a correct build	killed with 137, then ran hello,object	MATCH
+Recovery	kill at before-install of hello, then build	a correct build	killed with 137, then ran hello	MATCH
+Recovery	kill at after-install of greeting, then build	a correct build	killed with 137, then ran greeting,hello,object	MATCH
+Recovery	kill at after-install of object, then build	a correct build	killed with 137, then ran hello,object	MATCH
+Recovery	kill at after-install of hello, then build	a correct build	killed with 137, then ran hello	MATCH
+Recovery	kill at after-install-sync of greeting, then build	a correct build	killed with 137, then ran greeting,hello,object	MATCH
+Recovery	kill at after-install-sync of object, then build	a correct build	killed with 137, then ran hello,object	MATCH
+Recovery	kill at after-install-sync of hello, then build	a correct build	killed with 137, then ran hello	MATCH
+Recovery	kill at mid-manifest of greeting, then build	a correct build	killed with 137, then ran greeting,hello,object	MATCH
+Recovery	kill at mid-manifest of object, then build	a correct build	killed with 137, then ran hello,object	MATCH
+Recovery	kill at mid-manifest of hello, then build	a correct build	killed with 137, then ran hello	MATCH
+Recovery	kill at before-commit of greeting, then build	a correct build	killed with 137, then ran greeting,hello,object	MATCH
+Recovery	kill at before-commit of object, then build	a correct build	killed with 137, then ran hello,object	MATCH
+Recovery	kill at before-commit of hello, then build	a correct build	killed with 137, then ran hello	MATCH
+Recovery	kill at after-commit of greeting, then build	a correct build	killed with 137, then ran hello,object	MATCH
+Recovery	kill at after-commit of object, then build	a correct build	killed with 137, then ran hello	MATCH
+Recovery	kill at after-commit of hello, then build	a correct build	killed with 137, then ran none	MATCH
+Recovery	kill at after-commit-sync of greeting, then build	a correct build	killed with 137, then ran hello,object	MATCH
+Recovery	kill at after-commit-sync of object, then build	a correct build	killed with 137, then ran hello	MATCH
+Recovery	kill at after-commit-sync of hello, then build	a correct build	killed with 137, then ran none	MATCH
+Recovery	control: a fault for an action that does not exist	the build finishes	exit 0	MATCH
+Failure	a compile error	exit 1, the message shown, no output, the generator's result kept	exit 1, ran greeting	MATCH
+Failure	fix the error and build again	the compile and the link run	exit 0, ran hello,object	MATCH
+Failure	an input is missing	exit 1, the input named	exit 1, ran greeting	MATCH
+Failure	a manifest that is not one	exit 2	exit 2	MATCH
+Failure	a tool the host does not have	exit 2, the tool named	exit 2	MATCH
+Failure	an unknown option	exit 2	exit 2	MATCH
+Failure	an action that reserves more memory than the build may use	exit 1, refused before it starts	exit 1	MATCH
+Failure	the same action with enough memory allowed	exit 0	exit 0	MATCH
+Scheduling	four independent one-second actions, --jobs 4	they run together: 3 s or less	exit 0, 1 s	MATCH
+Scheduling	the same actions, --jobs 1	one at a time: 4 s or more	exit 0, 4 s	MATCH

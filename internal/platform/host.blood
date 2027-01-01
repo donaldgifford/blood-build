@@ -1,0 +1,53 @@
+namespace platform
+
+/// The peak resident set of this process in kilobytes, where the host reports one. Linux
+/// and macOS both do.
+pub fn peak_rss_kb() -> Option<u64> {
+    let .Some(bytes) = std.perf.peak_rss_bytes() else { return .None }
+    .Some(bytes / 1024)
+}
+
+/// The first file named `name` in the directories of a `PATH`-style list. The answer is
+/// the path as the list spells it. A link to a file counts: many hosts keep their tools
+/// behind links, and a program can behave by the name it is run as.
+pub fn find_tool(name: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    for dir in path.split(":") {
+        if dir == "" { continue }
+        let candidate = "$dir/$name"
+        // `stat` describes a link itself, so look at what the name leads to.
+        let real: Option<str> = try std.path.resolve(candidate)
+        let st: Option<std.sys.Stat> = try std.sys.Fs.stat(real ?? candidate)
+        if st is .Some(found) {
+            if found.kind == .File { return .Some(candidate) }
+        }
+    }
+    .None
+}
+
+/// The processes in process group `pgid`. `pgrep` is the absolute path of that tool: its
+/// `-g` flag means the same on Linux and on macOS, where `/proc` does not exist.
+pub fn group_members(pgrep: str, pgid: u32) -> Vec<u32> needs { std.sys.Process } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let cmd = std.sys.command(pgrep)
+    std.sys.arg(mut cmd, "-g")
+    std.sys.arg(mut cmd, "$pgid")
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    let out = std.sys.spawn_io(cmd, opts)?.close()?
+    let pids: Vec<u32> = []
+    for line in out.stdout.lines() {
+        if line.trim() != "" { pids.push(std.num.parse_u64(line.trim())?.to_u32()) }
+    }
+    pids
+}
+
+/// How many CPUs the host has online, or 1 when it will not say. `getconf` is the
+/// absolute path of that tool, which answers the same question on Linux and on macOS.
+pub fn cpu_count(getconf: str) -> u64 needs { std.sys.Process } {
+    let cmd = std.sys.command(getconf)
+    std.sys.arg(mut cmd, "_NPROCESSORS_ONLN")
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    let text: Option<str> = try { std.sys.spawn_io(cmd, opts)?.close()?.stdout }
+    let n: Option<u64> = try std.num.parse_u64((text ?? "").trim())
+    std.num.max(n ?? 1, 1)
+}

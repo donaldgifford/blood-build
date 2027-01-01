@@ -23,8 +23,11 @@ pub struct FileNow {
 
 /// What the caller reports after running an action.
 pub enum Ran {
-    /// The digest of the output.
+    /// The action ran. The text is the digest of its output.
     Built(str)
+    /// The action did not run: a stored result for exactly this definition and these reads
+    /// was used. The text is the digest of that output.
+    Cached(str)
     /// Why the action failed.
     Failed(str)
 }
@@ -45,7 +48,8 @@ priv struct Pending {
 }
 
 pub struct Session {
-    /// Actions whose bodies ran, in the order they ran.
+    /// Actions whose bodies ran in this build, in the order they ran. A stored result that
+    /// was used does not count.
     pub executed: Vec<str>
     /// Actions the session looked at, whether or not they ran.
     pub visited: Vec<str>
@@ -81,13 +85,20 @@ priv fn Session.finish(mut s: Session, name: str, move outcome: Outcome) {
 pub fn Session.ran(mut s: Session, mut e: Engine, name: str, result: Ran) {
     let .Some(p) = s.pending.clone() else { return }
     if p.name != name { return }
-    s.executed.push(name.clone())
     match result {
         .Built(digest) => {
+            s.executed.push(name.clone())
             e.memos.insert(name.clone(), Memo { definition: p.definition, reads: p.reads, output: digest.clone() })
             s.finish(name, .Built(digest.clone()))
         }
-        .Failed(reason) => s.finish(name, .Failed(reason.clone()))
+        .Cached(digest) => {
+            e.memos.insert(name.clone(), Memo { definition: p.definition, reads: p.reads, output: digest.clone() })
+            s.finish(name, .Built(digest.clone()))
+        }
+        .Failed(reason) => {
+            s.executed.push(name.clone())
+            s.finish(name, .Failed(reason.clone()))
+        }
     }
 }
 

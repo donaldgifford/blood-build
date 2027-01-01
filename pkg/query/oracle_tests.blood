@@ -238,3 +238,23 @@ priv fn matrix(setup: Setup) -> Vec<Row> {
     }
     rows
 }
+
+test "a stored result makes a memo without counting as a run" {
+    let e = Engine.new()
+    let g = fixture(false)
+    let w = world()
+    let s = Session.new(["L"])
+    loop {
+        match s.next(e, g)? {
+            .Observe(path) => s.file(path, w.observe(path))
+            .Run { name, reads } => {
+                let _ = reads
+                s.ran(mut e, name, .Cached(digest_of("AB")))
+            }
+            .Done => break
+        }
+    }
+    assert s.executed.len() == 0
+    assert s.outcome("L") == .Some(.Built(digest_of("AB")))
+    assert e.memos.contains("L")
+}

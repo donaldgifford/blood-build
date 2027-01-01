@@ -297,7 +297,7 @@ priv fn watch(p: Plan, state: std.sync.Mutex<State>, signals: std.sys.SignalWatc
             }
             state.with { mut s => s.stop = .Some(.Cancelled) }
         }
-        try { std.tasks.sleep(std.time.millis(10))? } catch { std.tasks.Cancelled { .. } => break }
+        try { std.tasks.sleep(std.time.millis(2))? } catch { std.tasks.Cancelled { .. } => break }
     }
 }
 

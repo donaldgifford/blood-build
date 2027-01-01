@@ -1,0 +1,65 @@
+namespace workspace
+
+priv const HELLO: str = """
+{
+  "version": 1,
+  "actions": [
+    {"name": "greeting", "tool": "sh", "args": ["gen.sh", "gen/greeting.h"],
+     "inputs": ["gen.sh"], "output": "gen/greeting.h"},
+    {"name": "object", "tool": "cc", "args": ["-c", "main.c"],
+     "inputs": ["main.c", "./gen/greeting.h"], "output": "obj/main.o", "cpu": 2, "memory_mb": 64}
+  ]
+}
+"""
+
+test "a manifest names the action that makes an input" {
+    let p = plan(HELLO)?
+    assert p.len() == 2
+    assert p[0].name == "greeting"
+    assert p[0].inputs == [Input { source: .File("gen.sh"), path: "gen.sh" }]
+    assert p[0].cpu == 1 && p[0].memory_mb == 0
+    assert p[1].inputs == [
+        Input { source: .File("main.c"), path: "main.c" }
+        Input { source: .Output("greeting"), path: "gen/greeting.h" }
+    ]
+    assert p[1].output == "obj/main.o"
+    assert p[1].cpu == 2 && p[1].memory_mb == 64
+}
+
+priv fn one(fields: str) -> str {
+    "{\"version\": 1, \"actions\": [{$fields}]}"
+}
+
+priv fn refused(text: str) -> bool {
+    (try plan(text)) is .Err(_)
+}
+
+test "a manifest that cannot be built is refused" {
+    assert refused("not json")
+    assert refused("{\"version\": 2, \"actions\": []}")
+    let ok = "\"name\": \"a\", \"tool\": \"cc\", \"args\": [], \"inputs\": [\"x.c\"], \"output\": \"x.o\""
+    assert !refused(one(ok))
+    assert refused("{\"version\": 1, \"actions\": [{$ok}, {$ok}]}")
+    assert refused(one(ok.replace("\"cc\"", "\"/usr/bin/cc\"")))
+    assert refused(one(ok.replace("\"cc\"", "\"./tool\"")))
+    assert refused(one(ok.replace("\"x.o\"", "\"/tmp/x.o\"")))
+    assert refused(one(ok.replace("\"x.o\"", "\"../x.o\"")))
+    assert refused(one(ok.replace("\"x.c\"", "\"/etc/passwd\"")))
+    assert refused(one(ok.replace("\"x.c\"", "\"x.o\"")))
+    assert refused(one(ok.replace("[\"x.c\"]", "[\"x.c\", \"./x.c\"]")))
+    assert refused(one(ok.replace("\"a\"", "\"a b\"")))
+    assert refused(one("$ok, \"cpu\": 0"))
+    let other = ok.replace("\"a\"", "\"b\"")
+    assert refused("{\"version\": 1, \"actions\": [{$ok}, {$other}]}")
+}
+
+test "the hello fixture's manifest declares a generator, a compile and a link" {
+    provide { std.sys.Host } {
+        let p = plan(std.sys.Fs.read_text("fixtures/hello/$MANIFEST")?)?
+        assert p.len() == 3
+        assert p[0].output == "gen/greeting.h"
+        assert p[1].inputs[1] == Input { source: .Output("greeting"), path: "gen/greeting.h" }
+        assert p[2].inputs == [Input { source: .Output("object"), path: "obj/main.o" }]
+        assert p[2].output == "bin/hello"
+    }
+}

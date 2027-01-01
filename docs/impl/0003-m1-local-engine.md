@@ -212,7 +212,7 @@ Join the three parts behind `cmd/bb` and a manifest. [INV-0006](../investigation
 
 - [x] Add `pkg/scheduler` with CPU and memory reservations, and size the setup of an incremental build by the dirty set `Pool` is one ready list with reservations, kept behind one lock by its caller. It holds an entry only for an action that has to run, so setup follows the dirty set. The query session hands out independent actions together so that more than one can hold a reservation
 - [x] Add `pkg/workspace` for path identity and the immutable input view A file's identity is its normalized path from the workspace root, so no key holds the workspace's location. The view hands an action a copy of an input only if the copy still has the digest and executable bit the build observed
-- [ ] Read a manifest that declares a generator, a C compile and a link
+- [x] Read a manifest that declares a generator, a C compile and a link `bb.json` at the workspace root. An input that is another action's output names that action. `fixtures/hello/bb.json` is the fixture's manifest
 - [ ] Add `bb build` with a stable exit status and one line per action that ran
 - [ ] Record the host C toolchain as a local dependency and say so in the output
 

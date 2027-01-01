@@ -242,14 +242,14 @@ The exit condition [IMPL-0002](0002-milestones-and-release-gates.md) sets for M1
 - [x] Relocation: a moved workspace keeps its keys and runs nothing `just test-m1`, on Linux x86-64: a copied workspace with its store, and a second workspace sharing a store outside both, have the same keys and run nothing
 - [x] Cancellation: a cancelled build leaves no process, no partial output and a store the next build can use `just test-m1`, on Linux x86-64: SIGINT and SIGTERM while an action's child sleeps. Exit 130, no process, no partial output, no staging directory, and the next build reuses what finished
 - [x] Recovery: a kill at each publication boundary is followed by a correct build `just test-m1`, on Linux x86-64: SIGKILL at each of 8 boundaries for each of the 3 actions, 24 kills, each followed by a build whose outputs equal the clean build
-- [ ] Publish supported hosts, known exclusions, a clean reproduction recipe and benchmark conditions that follow [DESIGN-0007](../design/0007-benchmark-protocol-and-comparison-rules.md)
+- [x] Publish supported hosts, known exclusions, a clean reproduction recipe and benchmark conditions that follow [DESIGN-0007](../design/0007-benchmark-protocol-and-comparison-rules.md) : [tests/m1/README.md](../../tests/m1/README.md). The benchmark data is `bb` alone on the hello fixture in the DESIGN-0007 sample format. It is not the comparison DESIGN-0007 describes, and the page says so
 
 <!--docz:tasks:end-->
 
 <!--docz:criteria:start-->
 #### Success Criteria
 
-- All five tests pass on Linux x86-64 and on macOS arm64
+- All five tests pass on Linux x86-64 and on macOS arm64 *(Linux x86-64: pass, by hand, 2027-01-01. macOS arm64: deferred - human required: the CI job that runs them on `macos-latest` exists and can only run once this branch is pushed)*
 - The publication says which host results came from CI and which from a run by hand
 - The M1 tasks in [IMPL-0002](0002-milestones-and-release-gates.md) are ticked
 
@@ -272,7 +272,9 @@ The paths follow [DESIGN-0006](../design/0006-repository-layout-and-dependency-r
 | `pkg/scheduler/`, `pkg/executor/` | Add | Reservations, the execution contract and outcomes |
 | `pkg/workspace/` | Add | Path identity and the input view |
 | `internal/platform/` | Add | Process and file system calls |
-| `internal/upstream/` | Add | The `blood_core` adapter, only if a phase uses its helpers |
+| `internal/upstream/` | Not added | No phase used a `blood_core` helper. Hashing is `std.hash.blake3` |
+| `internal/storetest/` | Add | A test program that builds the INV-0003 fixture through the store packages |
+| `tests/recovery/`, `tests/m1/` | Add | The recovery matrix, the M1 exit tests, the benchmark and the M1 publication |
 | `fixtures/` | Add | The generator and C fixture with its expected output manifest |
 | `justfile`, `.github/workflows/ci.yml` | Modify | A Blood gate, locally and in CI |
 | `spikes/` | Keep | The spike packages stay as they are, as the record of what was run |
@@ -310,7 +312,7 @@ These are open. This plan does not make them.
 | [ADR-0011](../adr/0011-native-interoperability.md): process control through `std.sys` | Phase 4 | Proposed, with evidence from [INV-0005](../investigation/0005-run-and-cancel-native-tools.md) |
 | [ADR-0007](../adr/0007-worker-scheduling.md): worker scheduling | Phase 5 | Proposed. [INV-0006](../investigation/0006-measure-graph-and-scheduler-scaling.md) supports one lock for process actions only |
 | [ADR-0003](../adr/0003-core-package-consumption.md): which `blood_core` helpers to reuse behind an adapter | Any phase that hashes or packs | Proposed, with evidence from [INV-0002](../investigation/0002-consume-bloodcore-outside-the-compiler.md) |
-| The manifest format for M1 | Phase 5 | Not decided. [ADR-0009](../adr/0009-build-definition-languages.md) is Proposed and no experiment bears on it |
+| The manifest format for M1 | Phase 5 | Phase 5 reads a JSON file, `bb.json`, as a stopgap so that M1 can be demonstrated. It is not a decision about the build definition language: [ADR-0009](../adr/0009-build-definition-languages.md) is still Proposed and no experiment bears on it |
 | Supported hosts for M1 | Phase 6 | Linux on x86-64 and macOS on Apple silicon. Decided by Donald Gifford on 2026-12-30. Only NixOS on x86-64 has been tested |
 | How macOS is gated | Phase 1 | A GitHub-hosted `macos-latest` runner. Decided by Donald Gifford on 2026-12-30. Not yet tried |
 
@@ -321,6 +323,8 @@ macOS on Apple silicon is a supported host for M1. The pinned seed ships a `maco
 - `spikes/lib.sh` downloads the `linux-x86_64` seed only. The engine gate uses the `toolchain:` pin instead, which upstream documents for macOS arm64.
 - The spike runners and packages use Linux interfaces: `/proc/self/status` for peak memory, `pgrep -g`, `sha256sum`, `nproc` and `timeout`.
 - CI runs on `ubuntu-latest` only.
+
+The engine's own tests avoid the second point: peak memory is `std.perf.peak_rss_bytes`, the process-group check is `pgrep -g`, which both hosts have, and the exit tests use no `sha256sum`, `nproc` or `timeout`. CI now has a job on `macos-latest`. It has not run.
 
 There is no ARM build node of our own. The macOS gate will run on GitHub's hosted `macos-latest` runner, which is Apple silicon. This has not been tried here. Until that job exists and passes, macOS results come from a run by hand on a developer machine, and the publication must say so.
 
